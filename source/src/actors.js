@@ -1,0 +1,952 @@
+// 플레이어(셰이더 리그)와 야생동물 AI
+import * as THREE from 'three';
+import { H, clamp, lerp, angDiff, rand, pick, smooth } from './util.js';
+import { sfx } from './audio.js';
+import { EQUIP, OFFHANDS } from './items.js';
+import { clone as skelClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+
+// ---------- 윤곽광(림라이트): 캐릭터·짐승이 배경에서 또렷하게 보이도록
+export const RIM = { color: { value: new THREE.Color(0xffe0b0) }, strength: { value: 0.35 } };
+function rimPatch(sh) {
+  sh.uniforms.rimColor = RIM.color; sh.uniforms.rimStrength = RIM.strength;
+  sh.fragmentShader = 'uniform vec3 rimColor; uniform float rimStrength;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(rim, 3.0) * rimStrength; }`);
+}
+export function addRim(mat) {
+  if (mat.userData.rim) return; mat.userData.rim = true; mat.userData.rimHook = rimPatch;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    sh.uniforms.rimColor = RIM.color; sh.uniforms.rimStrength = RIM.strength;
+    sh.fragmentShader = 'uniform vec3 rimColor; uniform float rimStrength;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(rim, 3.0) * rimStrength; }`);
+  };
+  mat.customProgramCacheKey = () => (prev ? 'rig1' : '') + 'rim';
+  mat.needsUpdate = true;
+}
+
+// ---------- 짐승 다리 셰이더: 정적 메시의 다리 정점을 엉덩이·어깨 축으로 회전 (속도에 맞춘 보행)
+const LEG_TOP = { deer: 0.3, bear: 0.24, saber: 0.38, boar: 0.36, ashboar: 0.36, wolf: 0.4, snowwolf: 0.4, rabbit: 0.32 };
+const LEG_MODE = { rabbit: 0, deer: 0, boar: 0, wolf: 0, snowwolf: 0, ashboar: 0, saber: 0, bear: 1, croc: 2, eagle: 3 };
+function legRigFor(src, faceX, mode, type) {
+  if (src.userData.legRig && src.userData.legRig.type === type) return src.userData.legRig;
+  const fi = faceX ? 0 : 2, li = faceX ? 2 : 0, pts = [];
+  src.traverse(o => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i += 3) pts.push([p.getX(i), p.getY(i), p.getZ(i)]); } });
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  for (const q of pts) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], q[k]); mx[k] = Math.max(mx[k], q[k]); }
+  const h = mx[1] - mn[1];
+  const legTop = mn[1] + h * (LEG_TOP[type] ?? (mode === 1 ? 0.32 : mode === 0 ? 0.42 : 0.3));
+  const legs = pts.filter(q => q[1] < legTop);
+  const fMid = legs.reduce((a, q) => a + q[fi], 0) / Math.max(1, legs.length);
+  const lMid = (mn[li] + mx[li]) / 2;
+  const fr = legs.filter(q => q[fi] > fMid), bk = legs.filter(q => q[fi] <= fMid);
+  const med = (a) => { const v = a.map(q => q[fi]).sort((x, y) => x - y); return v.length ? v[v.length >> 1] : fMid; };
+  const avg = med;
+  const r = { minY: mn[1], reach0: (mx[fi] - mn[fi]) * (mode === 1 ? 0.5 : 0.17), fi, li, legTop, blend: h * 0.06, pf: avg(fr), pb: avg(bk), fMid, lMid, py: legTop + h * 0.02, h, lw: (mx[li] - mn[li]), flen: mx[fi] - mn[fi], fmn: mn[fi], fmx: mx[fi], mode };
+  r.type = type; src.userData.legRig = r;
+  if (mode <= 1) segmentLegs(src, r);
+  return r;
+}
+
+// 다리 분할: 발 쪽 메시를 연결 요소로 나눠 다리마다 위상을 정확히 배정 (경계에서 찢어지지 않게)
+function segmentLegs(src, R) {
+  const fi = R.fi, li = R.li, mode = R.mode;
+  const cut = R.minY + (R.legTop - R.minY) * 0.75;
+  src.traverse(o => {
+    if (!o.isMesh || o.geometry.userData.legSeg === R.type) return;
+    const g = o.geometry, P = g.attributes.position, n = P.count;
+    const idx = g.index ? g.index.array : null, triN = idx ? idx.length / 3 : n / 3;
+    // 같은 위치 정점 용접
+    const key = new Map(), weld = new Int32Array(n), q = R.h * 0.002;
+    for (let i = 0; i < n; i++) {
+      const k = Math.round(P.getX(i) / q) + ',' + Math.round(P.getY(i) / q) + ',' + Math.round(P.getZ(i) / q);
+      let w = key.get(k); if (w === undefined) { w = i; key.set(k, i); } weld[i] = w;
+    }
+    const par = new Int32Array(n); for (let i = 0; i < n; i++) par[i] = i;
+    const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[a] = b; };
+    for (let t = 0; t < triN; t++) {
+      const a = weld[idx ? idx[t * 3] : t * 3], b = weld[idx ? idx[t * 3 + 1] : t * 3 + 1], c = weld[idx ? idx[t * 3 + 2] : t * 3 + 2];
+      if (P.getY(a) < cut && P.getY(b) < cut && P.getY(c) < cut) { uni(a, b); uni(b, c); }
+    }
+    const comp = new Map();
+    for (let i = 0; i < n; i++) {
+      if (P.getY(i) >= cut) continue;
+      const r = find(weld[i]); let c = comp.get(r);
+      if (!c) { c = { n: 0, f: 0, l: 0, minY: 1e9 }; comp.set(r, c); }
+      const v = [P.getX(i), P.getY(i), P.getZ(i)];
+      c.n++; c.f += v[fi]; c.l += v[li]; c.minY = Math.min(c.minY, v[1]);
+    }
+    let legs = [...comp.entries()].map(([r, c]) => ({ r, n: c.n, f: c.f / c.n, l: c.l / c.n, minY: c.minY }))
+      .filter(c => c.minY < R.minY + (cut - R.minY) * 0.3).sort((a, b) => b.n - a.n).slice(0, mode === 1 ? 2 : 4);
+    if (legs.length < 2) return;
+    const fMid = legs.reduce((a, c) => a + c.f, 0) / legs.length, lMid = legs.reduce((a, c) => a + c.l, 0) / legs.length;
+    for (const c of legs) c.s = mode === 1 ? (c.l > lMid ? 1 : -1) : (((c.f > fMid) === (c.l > lMid)) ? 1 : -1);
+    const byRoot = new Map(legs.map(c => [c.r, c]));
+    const A = new Float32Array(n * 2), reach = R.reach0 * 1.4;
+    for (let i = 0; i < n; i++) {
+      const y = P.getY(i), f = [P.getX(i), y, P.getZ(i)][fi], l = [P.getX(i), y, P.getZ(i)][li];
+      let pp = 0, pn = 0;
+      const own = y < cut ? byRoot.get(find(weld[i])) : null;
+      if (own) { if (own.s > 0) pp = 1; else pn = 1; }
+      else {
+        let sw = 0, dmin = 1e9; const ws = [];
+        const t = Math.min(1, Math.max(0, (y - cut) / Math.max(0.001, R.legTop + R.h * 0.15 - cut)));
+        const pw = 10 - t * 7;
+        for (const c of legs) { const d = Math.hypot(f - c.f, l - c.l) + 1e-4; dmin = Math.min(dmin, d); const w = Math.pow(1 / d, pw); ws.push(w); sw += w; }
+        const fade = 1 - Math.min(1, Math.max(0, (dmin - reach * 0.5) / (reach * 0.5)));
+        legs.forEach((c, k) => { const w = ws[k] / sw * fade; if (c.s > 0) pp += w; else pn += w; });
+      }
+      A[i * 2] = pp; A[i * 2 + 1] = pn;
+    }
+    g.setAttribute('aLeg', new THREE.BufferAttribute(A, 2));
+    g.userData.legSeg = R.type;
+  });
+}
+const LEG_VS = `
+uniform vec4 uLeg; uniform vec4 uR1; uniform vec4 uR2; uniform vec4 uR3; uniform vec4 uR4;
+attribute vec2 aLeg;
+vec3 legP(vec3 p, inout vec3 n) {
+  float f = uR3.x > 0.5 ? p.x : p.z, l = uR3.x > 0.5 ? p.z : p.x, y = p.y;
+  float nf = uR3.x > 0.5 ? n.x : n.z, nl = uR3.x > 0.5 ? n.z : n.x, ny = n.y;
+  float mode = uR3.y;
+  if (mode < 1.5) {
+    // 전단(shear) 방식: 엉덩이에서 0, 발끝에서 최대 → 메시가 찢어지지 않는다
+    float legLen = max(uR1.x - uR4.y, 0.001);
+    float w = smoothstep(uR1.x, uR4.y, y);
+    // 다리별 위상은 CPU에서 분할한 aLeg(같은 위상 무게, 반대 위상 무게)로 받는다
+    float A = uLeg.x;
+    float dF = (aLeg.x - aLeg.y) * sin(A);
+    float lF = aLeg.x * max(0.0, cos(A)) + aLeg.y * max(0.0, -cos(A));
+    f += dF * uLeg.y * legLen * 0.85 * w;
+    y += lF * uLeg.y * legLen * 0.28 * w;
+  } else if (mode < 2.5) {
+    float t = (f - uR3.z) / max(uR3.w, 0.001);
+    l += sin(t * 6.0 - uLeg.x) * uLeg.y * uR3.w * 0.07 * (0.3 + abs(t - 0.5) * 1.6);
+  } else {
+    float side = l - uR2.y, body = uR2.w * 0.14;
+    if (abs(side) > body) {
+      float a = uLeg.y * sin(uLeg.x) * sign(side) * smoothstep(body, body + uR2.w * 0.1, abs(side));
+      float c = cos(a), s = sin(a), dl = side - sign(side) * body, dy = y - uR2.z;
+      l = uR2.y + sign(side) * body + dl * c - dy * s; y = uR2.z + dl * s + dy * c;
+    }
+  }
+  n = uR3.x > 0.5 ? vec3(nf, ny, nl) : vec3(nl, ny, nf);
+  return uR3.x > 0.5 ? vec3(f, y, l) : vec3(l, y, f);
+}`;
+function legMaterial(mat, U) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = LEG_VS + '\n' + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n vec3 legN_ = objectNormal; vec3 legP_ = legP(position, legN_); objectNormal = legN_;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = legP_;');
+    if (mat.userData.rimHook) mat.userData.rimHook(sh);
+  };
+  mat.customProgramCacheKey = () => 'leg-rim';
+  mat.needsUpdate = true;
+}
+
+// ---------- 모델 준비
+export function normalizeModel(src, { size, by = 'max', faceX = false, flipZ = false }) {
+  let skinned = false; src.traverse(o => { if (o.isSkinnedMesh) skinned = true; });
+  const inner = skinned ? skelClone(src) : src.clone(true);
+  inner.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.material = o.material.clone(); } });
+  const rot = new THREE.Group(); rot.add(inner);
+  if (faceX) rot.rotation.y = -Math.PI / 2;
+  if (flipZ) rot.rotation.y += Math.PI;
+  const b = new THREE.Box3().setFromObject(rot);
+  const sz = b.getSize(new THREE.Vector3());
+  const ref = by === 'h' ? sz.y : Math.max(sz.x, sz.y, sz.z);
+  const s = size / ref;
+  const wrap = new THREE.Group();
+  rot.scale.setScalar(s);
+  const c = b.getCenter(new THREE.Vector3());
+  rot.position.set(-c.x * s, -b.min.y * s, -c.z * s);
+  wrap.add(rot);
+  const mats = []; inner.traverse(o => { if (o.isMesh) mats.push(o.material); });
+  wrap.userData.mats = mats;
+  wrap.userData.height = sz.y * s;
+  wrap.userData.inner = inner; wrap.userData.clips = src.userData.clips || [];
+  return wrap;
+}
+export function fallbackModel(color, w, h, l) {
+  const g = new THREE.Group();
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(Math.min(w, h) / 2, Math.max(l - h, 0.1), 4, 8), m);
+  body.rotation.x = Math.PI / 2; body.position.y = h / 2 + 0.1; body.castShadow = true; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(h * 0.35, 8, 6), m); head.position.set(0, h * 0.75, l / 2); g.add(head);
+  g.userData.mats = [m]; g.userData.height = h;
+  return g;
+}
+
+// ---------- 리그 셰이더 (T-포즈 정적 메시의 팔·다리를 정점 셰이더로 회전)
+const RIG = `
+uniform vec4 uPose; uniform float uLower; uniform vec4 uRigA; uniform vec4 uRigB;
+mat3 rX(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0., 0.,c,s, 0.,-s,c);}
+mat3 rZ(float a){float c=cos(a),s=sin(a);return mat3(c,s,0., -s,c,0., 0.,0.,1.);}
+void rigT(vec3 p, out mat3 R, out vec3 piv){
+  R=mat3(1.0); piv=vec3(0.0);
+  float side = p.z>=0.0?1.0:-1.0; float az=abs(p.z);
+  float wa = smoothstep(uRigA.w-0.025, uRigA.w+0.035, az) * smoothstep(uRigA.y-0.14, uRigA.y-0.08, p.y);
+  if(wa>0.001){ piv=vec3(uRigA.x,uRigA.y,side*uRigA.z); float sw=(side>0.0?uPose.x:uPose.y); R=rZ(sw*wa)*rX(side*uLower*wa); return; }
+  float wl = smoothstep(uRigB.z, uRigB.z-uRigB.w, p.y);
+  if(wl>0.001){ piv=vec3(0.0,uRigB.x,side*uRigB.y); float sw=(side>0.0?uPose.z:uPose.w); R=rZ(sw*wl); }
+}
+`;
+function rigMaterial(mat, U) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = RIG + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n{ mat3 R_; vec3 pv_; rigT(position, R_, pv_); objectNormal = R_*objectNormal; }')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n{ mat3 R_; vec3 pv_; rigT(position, R_, pv_); transformed = R_*(position-pv_)+pv_; }');
+  };
+  mat.customProgramCacheKey = () => 'rig1';
+}
+const rotX = (v, a) => { const c = Math.cos(a), s = Math.sin(a), y = v.y, z = v.z; v.y = c * y - s * z; v.z = s * y + c * z; return v; };
+const rotZ = (v, a) => { const c = Math.cos(a), s = Math.sin(a), x = v.x, y = v.y; v.x = c * x - s * y; v.y = s * x + c * y; return v; };
+
+// 캐릭터별 관절 위치 (모델 로컬 좌표, 높이 -0.5~0.5, 정면 +X, 오른쪽 +Z)
+const RIGS = {
+  'primal-human': { A: [-0.03, 0.30, 0.15, 0.17], B: [-0.10, 0.06, -0.12, 0.09], hand: [0.05, 0.30, 0.42] },
+  'heroine-caveman': { A: [-0.02, 0.295, 0.12, 0.14], B: [-0.12, 0.05, -0.15, 0.09], hand: [0.0, 0.29, 0.42] },
+};
+
+export const CHARS = {
+  'primal-human': { name: '타오', title: '원시인 사냥꾼', hp: 120, stam: 100, speed: 5.4, dmg: 1.12, dodgeCost: 22, desc: '체력과 힘이 강하다. 근접 무기가 묵직하다.' },
+  'heroine-caveman': { name: '리아', title: '초원의 여전사', hp: 100, stam: 125, speed: 5.9, dmg: 1.0, dodgeCost: 15, desc: '빠르고 지치지 않는다. 활과 구르기에 능하다.', ranged: 1.15 },
+};
+// style: swing(내려찍기) thrust(찌르기) stab(빠른 베기) bow(활) throw(투석)
+export const WEAPONS = {
+  fist: { name: '맨손', dmg: 5, range: 1.9, arc: 1.6, cd: 0.42, stam: 5, knock: 0.6, d: [1, 0, 0], style: 'stab', icon: 'fist' },
+  club: { name: '몽둥이', model: 'weapon-wood-club', dmg: 15, range: 2.3, arc: 1.9, cd: 0.55, stam: 8, knock: 1.4, d: [1, 0, 0], len: 0.95, grip: 0.38, style: 'swing', icon: 'club' },
+  spear: { name: '돌창', model: 'source-spear', dmg: 18, range: 3.4, arc: 0.9, cd: 0.6, stam: 9, knock: 0.8, d: [0.5, -0.866, 0], len: 2.3, grip: 0.12, style: 'thrust', icon: 'spear' },
+  axe: { name: '돌도끼', model: 'weapon-stone-axe', dmg: 24, range: 2.4, arc: 1.7, cd: 0.8, stam: 12, knock: 1.1, d: [1, 0, 0], len: 0.9, grip: 0.4, style: 'swing', icon: 'axe' },
+  dagger: { name: '흑요석 단검', model: 'weapon-obsidian-dagger', dmg: 21, range: 2.1, arc: 1.4, cd: 0.32, stam: 6, knock: 0.5, d: [1, 0, 0], len: 0.5, grip: 0.18, style: 'stab', icon: 'dagger', backstab: 2.2 },
+  bow: { name: '사냥 활', model: 'weapon-hunting-bow', dmg: 32, cd: 0.35, stam: 4, d: [1, 0, 0], len: 1.3, grip: 0.5, style: 'bow', ammo: 'arrow', icon: 'bow' },
+  sling: { name: '투석끈', model: 'weapon-sling', dmg: 12, cd: 0.5, stam: 6, d: [0, -1, 0], len: 0.6, grip: 0.85, style: 'throw', ammo: 'stone', icon: 'sling' },
+  pick: { name: '곡괭이', dmg: 12, range: 2.3, arc: 1.5, cd: 0.7, stam: 10, knock: 0.9, d: [1, 0, 0], len: 0.85, grip: 0.1, style: 'swing', icon: 'pick' },
+  sword: { name: '검', model: 'weapon-obsidian-dagger', dmg: 30, range: 2.8, arc: 2.3, cd: 0.46, stam: 9, knock: 1.0, d: [1, 0, 0], len: 1.05, grip: 0.15, style: 'stab', icon: 'sword' },
+};
+export const MAINS = ['fist', 'club', 'spear', 'axe', 'dagger', 'bow', 'sling', 'pick', 'sword'];
+const PREP = {
+  spear: (p) => p.quaternion.setFromUnitVectors(new THREE.Vector3(-0.526, 0.9, 1).normalize(), new THREE.Vector3(0, 1, 0)),
+  axe: (p, m) => { m.rotation.y = -Math.PI / 2; },
+  bow: (p, m) => { m.rotation.y = -Math.PI / 2; },
+  dagger: (p, m) => { m.rotation.x = -Math.PI / 2; p.rotation.y = Math.PI / 2; },
+  sword: (p, m) => { m.rotation.x = -Math.PI / 2; p.rotation.y = Math.PI / 2; },
+};
+function prepWeapon(src, k, len, grip) {
+  const m = src.clone(true);
+  m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  const piv = new THREE.Group(); const inner = new THREE.Group(); inner.add(m); piv.add(inner);
+  if (PREP[k]) PREP[k](piv, m);
+  const b = new THREE.Box3().setFromObject(piv), sz = b.getSize(new THREE.Vector3());
+  const s = (len / 1.8) / sz.y; piv.scale.multiplyScalar(s);
+  const b2 = new THREE.Box3().setFromObject(piv), c2 = b2.getCenter(new THREE.Vector3());
+  piv.position.set(-c2.x, -b2.min.y - (len / 1.8) * grip, -c2.z);
+  const g = new THREE.Group(); g.add(piv); return g;
+}
+
+export class Player {
+  constructor(scene, models, charId) {
+    this.charId = charId; this.c = CHARS[charId];
+    this.root = new THREE.Group(); scene.add(this.root);
+    this.tilt = new THREE.Group(); this.tilt.position.y = 0.9; this.root.add(this.tilt);
+    this.rig = new THREE.Group(); this.rig.rotation.y = -Math.PI / 2; this.rig.scale.setScalar(1.8); this.tilt.add(this.rig);
+    this.U = { uPose: { value: new THREE.Vector4(0, 0, 0, 0) }, uLower: { value: 1.25 }, uRigA: { value: new THREE.Vector4(...RIGS[charId].A) }, uRigB: { value: new THREE.Vector4(...RIGS[charId].B) } };
+    this.rigDef = RIGS[charId];
+    this.mats = [];
+    const src = models[charId];
+    let skinned = false; if (src) src.traverse(o => { if (o.isSkinnedMesh) skinned = true; });
+    if (src && skinned) this.initBones(src);
+    else if (src) {
+      const m = src.clone(true);
+      m.traverse(o => {
+        if (o.isMesh) {
+          o.material = o.material.clone(); rigMaterial(o.material, this.U); this.mats.push(o.material);
+          const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); rigMaterial(dm, this.U); o.customDepthMaterial = dm;
+          o.castShadow = true; o.frustumCulled = false;
+        }
+      });
+      this.rig.add(m);
+    } else {
+      const f = fallbackModel(charId === 'primal-human' ? 0xc07040 : 0x9a6040, 0.5, 1.7, 0.5);
+      f.position.y = -0.5; f.scale.setScalar(1 / 1.8); f.rotation.y = Math.PI / 2; this.rig.add(f); this.mats = f.userData.mats;
+    }
+    this.hand = new THREE.Group(); this.rig.add(this.hand);
+    this.lhand = new THREE.Group(); this.rig.add(this.lhand);
+    this.weapons = {};
+    for (const k of MAINS) {
+      const W = WEAPONS[k]; let g;
+      if (k === 'pick') {
+        g = new THREE.Group(); const L = W.len / 1.8;
+        const wood = new THREE.MeshStandardMaterial({ color: 0x7a5030, roughness: 0.9 }), head = new THREE.MeshStandardMaterial({ color: 0x8a8a88, roughness: 0.7, flatShading: true });
+        const h = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, L, 6), wood); h.position.y = L * 0.4; h.castShadow = true; g.add(h);
+        const hd = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.022, 5, 10, Math.PI * 0.9), head); hd.rotation.z = Math.PI * 0.05; hd.position.y = L * 0.82; hd.scale.set(1.3, 0.8, 1); hd.castShadow = true; g.add(hd); g.userData.head = head;
+      }
+      else if (!W.model) g = new THREE.Group();
+      else if (models[W.model]) g = prepWeapon(models[W.model], k, W.len, W.grip);
+      else { g = new THREE.Group(); const m = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, W.len / 1.8, 5), new THREE.MeshStandardMaterial({ color: 0x7a5530 })); m.position.y = W.len / 1.8 * (0.5 - W.grip); g.add(m); }
+      g.visible = false; this.hand.add(g); this.weapons[k] = g;
+    }
+    // 보조손: 방패, 횃불
+    this.shield = models['weapon-wood-shield'] ? normalizeModel(models['weapon-wood-shield'], { size: 0.75 / 1.8, by: 'h' }) : new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 12), new THREE.MeshStandardMaterial({ color: 0x8a5a30 }));
+    if (this.shield.userData.mats) { this.shield.children[0].position.y -= 0.75 / 1.8 / 2; }
+    this.shield.rotation.y = 0; this.shield.visible = false; this.lhand.add(this.shield);
+    this.torch = models['weapon-torch'] ? prepWeapon(models['weapon-torch'], 'torch', 0.75, 0.3) : new THREE.Group();
+    this.torchFlame = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 6), new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.torchFlame.position.y = 0.75 / 1.8 * 0.72; this.torch.add(this.torchFlame);
+    this.torch.visible = false; this.lhand.add(this.torch);
+    this.torchLight = new THREE.PointLight(0xff9a40, 0, 18, 1.5); this.root.add(this.torchLight); this.torchLight.position.set(0.3, 2.1, 0.4);
+    this.arrowNock = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.42, 4), new THREE.MeshStandardMaterial({ color: 0xd8c090 }));
+    this.arrowNock.visible = false; this.hand.add(this.arrowNock);
+
+    this.pos = new THREE.Vector3(2, H(2, 4), 4);
+    this.yaw = Math.PI; this.vel = new THREE.Vector3(); this.vy = 0; this.onGround = true;
+    this.walkPh = 0; this.moveAmt = 0;
+    this.atkT = -1; this.atkDur = 0.5; this.weapon = 'fist'; this.item = 'fist'; this.offhand = 'none';
+    this.dodgeT = -1; this.hurtT = -1; this.deadT = -1; this.gatherT = -1;
+    this.aim = 0; this.charge = 0; this.blocking = false;
+    this.setWeapon('fist');
+  }
+  // ---------- 뼈대 모드 (Mixamo 리깅 캐릭터): 절차적 포즈를 뼈에 직접 적용
+  initBones(src) {
+    this.boneMode = true;
+    const m = skelClone(src);
+    m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material); this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+    const holder = new THREE.Group(); holder.add(m); this.tilt.add(holder); this.skin = holder;
+    holder.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3());
+    const sc = 1.8 / sz.y; holder.scale.setScalar(sc); holder.position.y = -b.min.y * sc - 0.9;
+    this.bones = {}; m.traverse(o => { if (o.isBone) this.bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+    this.root.updateMatrixWorld(true);
+    const hq = holder.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.rest = {}; for (const k in this.bones) this.rest[k] = hq.clone().multiply(this.bones[k].getWorldQuaternion(new THREE.Quaternion()));
+    // 원본 리그의 팔꿈치·무릎이 이미 굽어 있으므로, 각 팔다리 뼈의 실제 방향을 '곧은 기준 방향'에 맞추는 보정값
+    const hmi = holder.matrixWorld.clone().invert();
+    const P = (n) => this.bones[n].getWorldPosition(new THREE.Vector3()).applyMatrix4(hmi);
+    this.corr = {};
+    const CH = { Arm: 'ForeArm', ForeArm: 'Hand', Hand: 'HandIndex1', UpLeg: 'Leg', Leg: 'Foot' };
+    for (const side of ['Right', 'Left']) for (const k in CH) {
+      const a = side + k, b = side + CH[k]; if (!this.bones[a] || !this.bones[b]) continue;
+      const restDir = P(b).sub(P(a)).normalize();
+      const canon = k.includes('Leg') ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(side === 'Right' ? -1 : 1, 0, 0);
+      this.corr[a] = new THREE.Quaternion().setFromUnitVectors(restDir, canon);
+    }
+    this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._hq = new THREE.Quaternion();
+    this.F = new THREE.Vector3(0, 0, 1); this.Rt = new THREE.Vector3(-1, 0, 0); this.Up = new THREE.Vector3(0, 1, 0);
+  }
+  // R: 몸(holder) 공간의 회전 → 뼈의 로컬 회전으로 변환
+  setBone(name, R) {
+    const b = this.bones[name]; if (!b) return;
+    const pq = b.parent.getWorldQuaternion(this._q2); pq.premultiply(this._hq);
+    const w = this.corr[name] ? R.clone().multiply(this.corr[name]).multiply(this.rest[name]) : R.clone().multiply(this.rest[name]);
+    b.quaternion.copy(pq.invert().multiply(w));
+    b.updateMatrixWorld(true);
+  }
+  // 계층 순서대로 회전을 누적한다: 골반 → 척추 → 가슴 → (어깨·팔, 목·머리), 골반 → 다리
+  poseBones(p) {
+    const Q = (axis, a) => new THREE.Quaternion().setFromAxisAngle(axis, a);
+    this.skin.updateMatrixWorld(true);
+    this._hq.copy(this.skin.getWorldQuaternion(new THREE.Quaternion())).invert();
+    const { F, Rt, Up } = this;
+    const hips = Q(Up, p.hipTwist).multiply(Q(F, p.hipRoll || 0));
+    this.setBone('Hips', hips);
+    let sp = hips.clone();
+    const seg = [['Spine', 0.3], ['Spine1', 0.35], ['Spine2', 0.35]];
+    for (const [n, k] of seg) { sp = sp.clone().multiply(Q(Rt, p.spine * k)).multiply(Q(Up, p.twist * k)).multiply(Q(F, -(p.hipRoll || 0) * k)); this.setBone(n, sp); }
+    const chest = sp;
+    const neck = chest.clone().multiply(Q(Rt, p.head * 0.5)).multiply(Q(Up, -p.twist * 0.35));
+    this.setBone('Neck', neck);
+    this.setBone('Head', neck.clone().multiply(Q(Rt, p.head * 0.5)).multiply(Q(Up, -p.twist * 0.35)));
+    for (const [side, sw, bend, lw, sg] of [['Right', p.armR, p.bendR, p.lower, 1], ['Left', p.armL, p.bendL, p.lowerL, -1]]) {
+      this.setBone(side + 'Shoulder', chest);
+      const low = Q(F, sg * lw);
+      this.setBone(side + 'Arm', chest.clone().multiply(Q(Rt, sw)).multiply(low));
+      this.setBone(side + 'ForeArm', chest.clone().multiply(Q(Rt, sw + bend)).multiply(low));
+      this.setBone(side + 'Hand', chest.clone().multiply(Q(Rt, sw + bend + 0.15)).multiply(low));
+    }
+    for (const [side, sw, kn] of [['Right', p.legR, p.kneeR], ['Left', p.legL, p.kneeL]]) {
+      const up = hips.clone().multiply(Q(Rt, sw));
+      this.setBone(side + 'UpLeg', up);
+      this.setBone(side + 'Leg', hips.clone().multiply(Q(Rt, sw - kn)));
+      // 발은 지면과 평행하게 (발목 보정)
+      this.setBone(side + 'Foot', hips.clone().multiply(Q(Rt, Math.min(0.5, Math.max(-0.4, (sw - kn) * -0.0 + (kn - sw) * 0.25)))));
+    }
+  }
+  // item: 장비 아이템 id (EQUIP) — base 모델에 금속 색을 입힌다
+  setWeapon(item) {
+    const E = EQUIP[item] || EQUIP.fist; this.item = item; const k = E.base; this.weapon = k;
+    for (const w in this.weapons) this.weapons[w].visible = w === k;
+    const g = this.weapons[k];
+    if (!g.userData.mats) { g.userData.mats = []; g.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); g.userData.mats.push([o.material, o.material.color.clone(), o.material.metalness]); } }); }
+    for (const [m, c0, mt] of g.userData.mats) { if (E.tint) { m.color.copy(c0).lerp(new THREE.Color(E.tint), k === 'pick' && m !== g.userData.head ? 0 : 0.75); m.metalness = k === 'bow' ? mt : 0.55; } else { m.color.copy(c0); m.metalness = mt; } }
+  }
+  setOffhand(item) {
+    this.offItem = item; const k = !item || item === 'none' ? 'none' : item.includes('shield') ? 'shield' : 'torch'; this.offhand = k;
+    this.shield.visible = k === 'shield'; this.torch.visible = k === 'torch';
+    const T = OFFHANDS[item]?.tint;
+    this.shield.traverse(o => { if (o.isMesh) { if (!o.userData.c0) { o.material = o.material.clone(); o.userData.c0 = o.material.color.clone(); } o.material.color.copy(o.userData.c0); if (T) { o.material.color.lerp(new THREE.Color(T), 0.7); o.material.metalness = 0.5; } else o.material.metalness = 0; } });
+  }
+  setArmor(id) {
+    const tint = { hide_armor: 0xc89a70, fur_cloak: 0xe8e0d0, leather_armor: 0xa07050, bronze_armor: 0xe0a060, iron_armor: 0xb0b8c4 }[id];
+    for (const m of this.mats) { if (!m.userData.c0) m.userData.c0 = m.color.clone(); m.color.copy(m.userData.c0); if (tint) m.color.multiply(new THREE.Color(tint).lerp(new THREE.Color(0xffffff), 0.35)); }
+  }
+  armTransform(swing, lower, side, out) {
+    const A = this.rigDef.A, h = this.rigDef.hand;
+    const piv = new THREE.Vector3(A[0], A[1], side * A[2]);
+    out.set(h[0], h[1], side * h[2]).sub(piv);
+    rotX(out, side * lower); rotZ(out, swing);
+    return out.add(piv);
+  }
+  updateAnim(dt, state) {
+    this.root.position.copy(this.pos); this.root.rotation.y = this.yaw;
+    const U = this.U.uPose.value;
+    let bendR = 0.25, bendL = 0.2, twist = 0, spine = 0, kneeR = 0.08, kneeL = 0.08;
+    let legR = 0, legL = 0, armR = 0.12, armL = 0.06, lower = this.boneMode ? 1.42 : 1.25, lowerL = null;
+    const run = state.sprint ? 1 : 0;
+    // 보폭 동기화: 실제 속도에 맞춰 다리를 돌려 발이 미끄러지지 않게
+    const spd = Math.hypot(this.vel.x, this.vel.z);
+    const amp = this.moveAmt * clamp(0.28 + spd * 0.075, 0, 0.82);
+    const step = Math.max(0.35, 2 * 0.92 * Math.sin(Math.max(amp * 0.62, 0.15)) + spd * 0.06);
+    this.walkPh += dt * (spd > 0.15 ? spd / (2 * step) * Math.PI * 2 : 0);
+    const s = Math.sin(this.walkPh);
+    this.spd = spd;
+    // 달리기 곡선: 허벅지는 앞쪽으로 치우쳐 흔들리고(앞 0.8 / 뒤 0.44), 무릎은 앞으로 내디딜 때 크게 접힌다
+    legR = amp * (0.62 * s + 0.18); legL = amp * (-0.62 * s + 0.18);
+    armL = 0.02 + amp * 0.55 * s; armR = 0.08 - amp * 0.55 * s;
+    if (!this.boneMode) { armR = 0.35 - amp * 0.35 * s; }
+    const W = WEAPONS[this.weapon];
+    if (W.style === 'thrust') armR = 0.75 - amp * 0.2 * s;
+    else if (this.weapon !== 'fist' && W.style !== 'bow') armR = 0.32 - amp * 0.45 * s;
+    if (!this.onGround) { legR = 0.6; legL = -0.2; armL = 0.8; }
+    const br = Math.sin(performance.now() * 0.002) * 0.03;
+    armL += br; lower += br * 0.5;
+    if (this.offhand === 'torch') armL = 0.62 + amp * 0.12 * s;
+    if (this.offhand === 'shield') armL = this.blocking ? 1.45 : 0.55 + amp * 0.2 * s;
+    let lunge = 0, bodyTilt = 0;
+    if (W.style === 'bow' && this.aim > 0) { armR = lerp(armR, 1.5, this.aim); armL = this.offhand === 'none' ? lerp(armL, 1.45, this.aim) : armL; }
+    if (W.style === 'throw' && this.charge > 0) { armR = 2.4 + Math.sin(performance.now() * 0.025) * 0.9; }
+    if (this.atkT >= 0) {
+      const t = this.atkT / this.atkDur;
+      if (W.style === 'thrust') {
+        if (t < 0.3) { armR = lerp(0.75, 0.5, t / 0.3); lunge = -0.15 * t / 0.3; }
+        else if (t < 0.5) { const k = (t - 0.3) / 0.2; armR = lerp(0.5, 1.15, k); lunge = lerp(-0.15, 0.45, k); }
+        else { const k = (t - 0.5) / 0.5; armR = lerp(1.15, 0.75, k); lunge = lerp(0.45, 0, k); }
+        if (this.offhand === 'none') armL = 0.7 * (t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4);
+      } else if (W.style === 'stab') {
+        if (t < 0.3) { armR = lerp(0.35, 1.9, t / 0.3); }
+        else if (t < 0.55) { const k = (t - 0.3) / 0.25; armR = lerp(1.9, 0.6, k); lunge = 0.3 * k; bodyTilt = 0.1 * k; }
+        else { const k = (t - 0.55) / 0.45; armR = lerp(0.6, 0.35, k); lunge = 0.3 * (1 - k); }
+      } else if (W.style === 'bow') {
+        armR = 1.5; armL = 1.45; lunge = -0.08 * (1 - t);
+      } else if (W.style === 'throw') {
+        const k = Math.min(1, t / 0.4); armR = lerp(2.8, 0.6, k); bodyTilt = 0.15 * k; lunge = 0.15 * k;
+      } else {
+        if (t < 0.35) { const k = smooth(0, 1, t / 0.35); armR = lerp(0.35, 2.7, k); bodyTilt = -0.12 * k; }
+        else if (t < 0.55) { const k = (t - 0.35) / 0.2; armR = lerp(2.7, 0.0, k * k); bodyTilt = lerp(-0.12, 0.2, k); lunge = 0.25 * k; }
+        else { const k = (t - 0.55) / 0.45; armR = lerp(0.0, 0.35, k); bodyTilt = lerp(0.2, 0, k); lunge = 0.25 * (1 - k); }
+      }
+    }
+    if (this.gatherT >= 0) {
+      const t = this.gatherT / 0.5;
+      armR = 0.95 + Math.sin(t * Math.PI * 2) * 1.2; if (this.offhand === 'none') armL = 0.4 + Math.sin(t * Math.PI * 2) * 0.5; bodyTilt = 0.15;
+    }
+    // 무릎·팔꿈치·허리 (뼈대 모드 전용 세부 동작)
+    // 앞으로 내딛는 다리는 무릎을 접어 들어 올리고, 디딘 다리는 살짝만 굽힌다
+    const swingR = Math.max(0, Math.cos(this.walkPh)), swingL = Math.max(0, -Math.cos(this.walkPh));
+    const runK = clamp(spd / 5.5, 0, 1);
+    kneeR += amp * (0.3 + (0.6 + 1.0 * runK) * Math.pow(swingR, 1.5)); kneeL += amp * (0.3 + (0.6 + 1.0 * runK) * Math.pow(swingL, 1.5));
+    bendR = 0.22 + runK * 0.85 * this.moveAmt; bendL = 0.22 + runK * 0.85 * this.moveAmt;
+    spine = amp * 0.18;
+    if (!this.onGround) { kneeR = 0.9; kneeL = 0.5; }
+    twist = -amp * 0.22 * s;
+    if (this.atkT >= 0) { const t = this.atkT / this.atkDur; const st = W.style; if (st === 'swing') { bendR = t < 0.35 ? lerp(0.25, 1.4, t / 0.35) : t < 0.55 ? lerp(1.4, 0.1, (t - 0.35) / 0.2) : lerp(0.1, 0.25, (t - 0.55) / 0.45); twist = t < 0.35 ? -0.45 * t / 0.35 : t < 0.6 ? lerp(-0.45, 0.4, (t - 0.35) / 0.25) : lerp(0.4, 0, (t - 0.6) / 0.4); spine = bodyTilt * 0.6; } else if (st === 'thrust') { bendR = t < 0.3 ? 1.3 : t < 0.5 ? lerp(1.3, 0.05, (t - 0.3) / 0.2) : 0.3; twist = t < 0.3 ? -0.35 : t < 0.5 ? 0.3 : 0.1; } else if (st === 'stab') { bendR = t < 0.3 ? 1.6 : 0.2; twist = t < 0.3 ? -0.5 : lerp(0.45, 0, (t - 0.3) / 0.7); } }
+    if (W.style === 'bow' && this.aim > 0) { bendR = lerp(bendR, 0.2, this.aim); bendL = lerp(bendL, 0.05, this.aim); twist = lerp(twist, -0.6, this.aim); }
+    if (W.style === 'thrust' && this.atkT < 0) bendR = 0.55;
+    if (W.style === 'thrust' && this.atkT >= 0 && this.offhand === 'none') bendL = 0.9;
+    if (this.offhand === 'shield') bendL = this.blocking ? 1.25 : 0.9;
+    if (this.offhand === 'torch') bendL = 0.75;
+    if (this.gatherT >= 0) { bendR = 0.9; bendL = 0.9; spine = 0.35; kneeR = kneeL = 0.5; }
+    if (this.dodgeT >= 0) { bendR = bendL = 2.0; kneeR = kneeL = 2.0; }
+    U.set(armR, armL, legR, legL);
+    this.U.uLower.value = lower;
+    this.pose = { armR, armL, bendR, bendL, lower, lowerL: lower, legR, legL, kneeR, kneeL, twist, spine, head: -bodyTilt * 0.5 - spine * 0.6, hipTwist: amp * 0.18 * s, hipRoll: amp * 0.06 * Math.cos(this.walkPh) };
+    const P0 = this.pose; this.crouch = 0;
+    if (this.gatherT >= 0) { const c = Math.sin(this.gatherT / 0.5 * Math.PI * 2); Object.assign(P0, { spine: 0.6, head: -0.25, legR: 0.55, legL: 0.15, kneeR: 1.15, kneeL: 0.75, armR: 0.55 + c * 0.45, bendR: 0.5 - c * 0.3, armL: this.offhand === 'none' ? 0.6 - c * 0.3 : P0.armL, bendL: 0.6 }); this.crouch = 0.24; }
+    if (this.hurtT >= 0) { const k = Math.sin(this.hurtT / 0.3 * Math.PI); P0.spine -= 0.4 * k; P0.head -= 0.35 * k; P0.bendR += 0.7 * k; P0.bendL += 0.9 * k; P0.armL += 0.6 * k; P0.twist += 0.25 * k; }
+    if (this.dodgeT >= 0) Object.assign(P0, { armR: 0.9, armL: 0.9, bendR: 1.5, bendL: 1.5, legR: 1.5, legL: 1.4, kneeR: 2.3, kneeL: 2.3, spine: 0.55, head: 0.45, twist: 0 });
+    if (this.deadT >= 0) Object.assign(P0, { armR: 0.3, armL: 0.45, bendR: 0.25, bendL: 0.15, lower: 1.05, lowerL: 1.1, legR: 0.12, legL: -0.08, kneeR: 0.25, kneeL: 0.35, spine: -0.1, twist: 0.15, head: -0.3 });
+    this.tilt.rotation.set(bodyTilt + Math.min(0.16, spd * 0.02), 0, 0);
+    this.tilt.position.set(0, 0.9 - (this.boneMode ? (0.03 + Math.abs(Math.cos(this.walkPh)) * -0.05) * (amp / 0.6) + Math.min(kneeR, kneeL) * 0.04 + this.crouch : -Math.abs(s) * 0.06 * this.moveAmt), lunge);
+    if (this.dodgeT >= 0) {
+      const t = this.dodgeT / 0.42;
+      this.tilt.rotation.x = t * Math.PI * 2; this.tilt.position.y = 0.55 + Math.abs(Math.cos(t * Math.PI)) * 0.35;
+      U.set(1.8, 1.8, 1.2, 1.2); armR = 1.8; armL = 1.8;
+    }
+    if (this.hurtT >= 0) { this.tilt.rotation.x -= Math.sin(this.hurtT / 0.3 * Math.PI) * 0.25; }
+    if (this.deadT >= 0) { const k = Math.min(1, this.deadT / 0.7); this.tilt.rotation.x = -k * Math.PI / 2; this.tilt.position.y = lerp(0.9, 0.25, k); }
+    // 오른손 무기
+    let hp;
+    if (this.boneMode) { this.root.updateMatrixWorld(true); this.poseBones(this.pose); this.rig.updateMatrixWorld(true); hp = this.rig.worldToLocal(this.bones.RightHand.getWorldPosition(new THREE.Vector3())); hp.x += 0.02; }
+    else hp = this.armTransform(armR, lower, 1, new THREE.Vector3());
+    this.hand.position.copy(hp);
+    let d = new THREE.Vector3(...W.d); rotZ(d, armR);
+    if (this.boneMode) {
+      // 실제 아래팔 뼈 방향을 기준으로 무기 각도를 정한다 (손에 붙어 있도록)
+      const fa = this.rig.worldToLocal(this.bones.RightForeArm.getWorldPosition(new THREE.Vector3()));
+      const fd = hp.clone().sub(fa); fd.z = 0; fd.normalize();
+      const ang = Math.atan2(W.d[1], W.d[0]) + Math.PI / 2;
+      d = fd; rotZ(d, ang);
+      hp.addScaledVector(fd.clone(), 0); this.hand.position.copy(hp);
+    }
+    const Y = d.normalize(), Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(Y.y, -Y.x, 0);
+    this.hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    this.arrowNock.visible = W.style === 'bow' && this.aim > 0.3 && state.hasAmmo;
+    if (this.arrowNock.visible) { this.arrowNock.position.set(0.12, 0.0, 0); this.arrowNock.rotation.set(0, 0, Math.PI / 2); }
+    // 왼손
+    const lp = this.boneMode ? this.rig.worldToLocal(this.bones.LeftHand.getWorldPosition(new THREE.Vector3())) : this.armTransform(armL, lower, -1, new THREE.Vector3());
+    this.lhand.position.copy(lp);
+    if (this.offhand === 'shield') { this.lhand.quaternion.identity(); this.lhand.rotation.set(0, 0, this.blocking ? -0.05 : -0.6); this.lhand.position.x += 0.04; }
+    else if (this.offhand === 'torch') { this.lhand.rotation.set(0, 0, -0.35); this.torchFlame.scale.setScalar(0.85 + Math.random() * 0.3); }
+  }
+}
+
+// ---------- 야생동물 정의
+export const TYPES = {
+  rabbit: { wallDmg: 0, name: '산토끼', model: 'wild-rabbit', size: 0.7, faceX: true, hp: 18, walk: 2, run: 7.2, r: 0.35, detect: 8, passive: true, drops: { meat: 1 }, bob: 0.25, score: 10 },
+  deer: { name: '사슴', model: 'wild-deer', size: 2.1, by: 'h', hp: 40, walk: 2.2, run: 9.5, r: 0.7, detect: 14, passive: true, drops: { meat: 3, hide: 2, bone: 1 }, bob: 0.08, score: 25 },
+  boar: { wallDmg: 6, name: '멧돼지', model: 'wild-boar', size: 1.6, faceX: true, hp: 65, walk: 2.4, run: 6.6, r: 0.75, detect: 8, territorial: true, fearFire: true, attacks: ['charge', 'bite'], dmg: { bite: 8, charge: 16 }, drops: { meat: 2, hide: 1 }, bob: 0.06, score: 30 },
+  wolf: { wallDmg: 2, name: '늑대', model: 'wild-wolf', size: 1.75, hp: 50, walk: 2.8, run: 8.3, r: 0.6, detect: 15, nightDetect: 24, fearFire: true, attacks: ['bite'], dmg: { bite: 9 }, drops: { meat: 1, hide: 1, fang: 1, bone: 1 }, bob: 0.07, score: 30 },
+  croc: { wallDmg: 5, name: '늪악어', model: 'swamp-crocodile', size: 3.7, faceX: true, hp: 130, walk: 1.4, run: 3.6, r: 1.0, detect: 7, water: true, attacks: ['lunge', 'bite'], dmg: { bite: 12, lunge: 22 }, drops: { meat: 2, hide: 2, fang: 2 }, bob: 0.02, score: 60 },
+  bear: { wallDmg: 30, name: '거대 곰', model: 'giant-bear', size: 2.9, by: 'h', faceX: true, hp: 300, walk: 2.0, run: 6.6, r: 1.15, detect: 14, nightDetect: 40, boss: true, attacks: ['swipe', 'slam'], dmg: { swipe: 24, slam: 28 }, drops: { meat: 4, hide: 3, fang: 2, claw: 1 }, bob: 0.05, score: 200 },
+  snowwolf: { wallDmg: 3, name: '설원 늑대', model: 'wild-wolf', tint: 0xe8eef4, size: 1.9, hp: 85, walk: 2.8, run: 8.6, r: 0.65, detect: 18, nightDetect: 28, fearFire: true, attacks: ['bite'], dmg: { bite: 14 }, drops: { meat: 1, hide: 2, fang: 1, bone: 1 }, bob: 0.07, score: 45 },
+  ashboar: { wallDmg: 10, name: '잿빛 멧돼지', model: 'wild-boar', tint: 0x7a4a3a, size: 1.8, faceX: true, hp: 120, walk: 2.4, run: 7.2, r: 0.8, detect: 11, territorial: true, attacks: ['charge', 'bite'], dmg: { bite: 14, charge: 26 }, drops: { meat: 3, hide: 2, bone: 1 }, bob: 0.06, score: 50 },
+  eagle: { name: '거대 독수리', model: 'giant-eagle', size: 2.6, faceX: true, hp: 60, walk: 9, run: 20, r: 1.1, detect: 30, fly: true, attacks: ['swoop'], dmg: { swoop: 14 }, drops: { meat: 2, fang: 1, feather: 3 }, bob: 0, score: 70 },
+  saber: { wallDmg: 26, name: '검치호', model: 'saber-predator', size: 3.0, faceX: true, hp: 360, walk: 2.6, run: 9.0, r: 1.2, detect: 24, nightDetect: 60, boss: true, attacks: ['pounce', 'combo'], dmg: { pounce: 30, combo: 12 }, drops: { fang: 4, hide: 3 }, bob: 0.05, score: 350 },
+};
+
+const V1 = new THREE.Vector3();
+let EID = 0;
+export class Enemy {
+  constructor(g, type, x, z, opts = {}) {
+    this.id = ++EID; this.g = g; this.type = type; this.c = TYPES[type];
+    this.alpha = !!opts.alpha; this.raider = !!opts.raider;
+    this.title = opts.title; this.bossId = opts.bossId;
+    const scale = opts.scale || (this.alpha ? 1.3 : 1);
+    this.maxHp = Math.round(this.c.hp * (this.alpha ? g.mode.alphaHp : 1) * (opts.hpMul || 1));
+    this.hp = this.maxHp; this.r = this.c.r * scale;
+    const src = g.models[this.c.model];
+    this.model = src ? normalizeModel(src, { size: this.c.size * scale, by: this.c.by, faceX: this.c.faceX }) : fallbackModel(0x6a5040, this.c.size * 0.4 * scale, this.c.size * 0.5 * scale, this.c.size * scale);
+    const tint = opts.tint ?? this.c.tint;
+    if (tint) for (const m of this.model.userData.mats) { m.color = m.color.clone().lerp(new THREE.Color(tint), 0.6); }
+    else if (this.alpha) for (const m of this.model.userData.mats) { m.color = m.color.clone().multiplyScalar(0.75); m.color.r *= 1.2; }
+    this.root = new THREE.Group(); this.body = new THREE.Group(); this.body.add(this.model); this.root.add(this.body);
+    g.scene.add(this.root);
+    this.mats = this.model.userData.mats;
+    for (const m of this.mats) addRim(m);
+    const lm = LEG_MODE[type];
+    if (src && lm !== undefined && !(this.model.userData.clips || []).length) {
+      const R = legRigFor(src, !!this.c.faceX, lm, type);
+      this.legU = { uLeg: { value: new THREE.Vector4(0, 0, 0, 0) }, uR1: { value: new THREE.Vector4(R.legTop, R.blend, R.pf, R.pb) }, uR2: { value: new THREE.Vector4(R.fMid, R.lMid, R.py, R.lw) }, uR3: { value: new THREE.Vector4(R.fi === 0 ? 1 : 0, lm, R.fmn, R.flen) }, uR4: { value: new THREE.Vector4(R.reach0, R.minY, 0, 0) } };
+      for (const m of this.mats) legMaterial(m, this.legU);
+      this.legPh = Math.random() * 6; this.legAmp = 0;
+    }
+    // 애니메이션이 들어 있는 GLB라면 (Tripo 등) 실제 동작을 재생
+    const clips = this.model.userData.clips || [];
+    if (clips.length) {
+      this.mixer = new THREE.AnimationMixer(this.model.userData.inner); this.acts = {};
+      const find = (re) => clips.find(c => re.test(c.name));
+      for (const [k, re] of [['idle', /idle|stand/i], ['walk', /walk/i], ['run', /run|gallop|sprint/i], ['attack', /attack|bite|hit_?a|swipe/i], ['hurt', /hurt|damage|hit$/i], ['death', /death|die|dead/i]]) { const c = find(re); if (c) this.acts[k] = this.mixer.clipAction(c); }
+      this.curAct = null; this.playAct('idle');
+    }
+    this.pos = new THREE.Vector3(x, H(x, z), z); this.home = new THREE.Vector3(x, 0, z);
+    this.yaw = Math.random() * 6.28; this.kv = new THREE.Vector3();
+    this.state = 'wander'; this.t = 0; this.cd = rand(1, 3); this.flash = 0; this.stun = 0; this.slow = 0;
+    this.target = new THREE.Vector3(x, 0, z); this.ph = Math.random() * 6; this.moving = 0;
+    this.alt = this.c.fly ? 12 : 0; this.dead = false; this.deadT = 0; this.lastHit = -10; this.recentDmg = 0;
+    this.aggro = !!opts.aggro || this.raider; this.speedMul = 1;
+    if (this.c.fly) { this.orbitA = Math.random() * 6.28; }
+    this.pickWander();
+  }
+  get name() { return this.title || ((this.alpha ? '우두머리 ' : '') + this.c.name); }
+  hostile() { return !this.c.passive; }
+  get isBoss() { return this.c.boss || !!this.bossId; }
+  pickWander() {
+    const R = this.c.water ? 10 : this.raider ? 6 : 16;
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * 6.28, r = Math.random() * R;
+      const x = this.home.x + Math.cos(a) * r, z = this.home.z + Math.sin(a) * r, h = H(x, z);
+      if (this.c.water ? h < 0.3 : h > -0.2) { this.target.set(x, 0, z); break; }
+    }
+    this.t = rand(3, 7);
+  }
+  faceTo(x, z, dt, rate = 8) {
+    const want = Math.atan2(x - this.pos.x, z - this.pos.z);
+    const d = angDiff(this.yaw, want);
+    this.yaw += clamp(d, -rate * dt, rate * dt);
+    return Math.abs(d);
+  }
+  moveDir(dx, dz, sp, dt) {
+    const L = Math.hypot(dx, dz); if (L < 1e-4) return;
+    const nx = this.pos.x + dx / L * sp * dt, nz = this.pos.z + dz / L * sp * dt;
+    const h = H(nx, nz);
+    if (!this.c.water && !this.c.fly && h < -0.5) { this.pickWander(); return; }
+    if (this.c.water && h > 1.2 && !this.aggro) return;
+    this.pos.x = nx; this.pos.z = nz; this.moving = sp;
+  }
+  moveTo(x, z, sp, dt) {
+    this.faceTo(x, z, dt, 6);
+    this.moveDir(Math.sin(this.yaw), Math.cos(this.yaw), sp, dt);
+  }
+  // 모닥불 회피: 불빛 반경 안으로 들어오지 못하게
+  fireBlock() {
+    if (!this.c.fearFire || this.state === 'dart') return false;
+    let hit = false;
+    for (const f of this.g.fearSources()) {
+      const dx = this.pos.x - f.x, dz = this.pos.z - f.z, d = Math.hypot(dx, dz), R = f.R + 0.8;
+      if (d < R) { const k = R / Math.max(d, 0.01); this.pos.x = f.x + dx * k; this.pos.z = f.z + dz * k; hit = true; }
+    }
+    return hit;
+  }
+  damage(amount, from, knock = 0, opts = {}) {
+    if (this.dead) return 0;
+    let dmg = amount;
+    if (this.vulnerable > 0) dmg *= 1.5;
+    dmg = Math.round(dmg);
+    this.hp -= dmg; this.flash = 0.15; this.lastHit = this.g.clock; this.recentDmg += dmg;
+    if (from && knock > 0 && !this.isBoss) { V1.set(this.pos.x - from.x, 0, this.pos.z - from.z).normalize().multiplyScalar(knock * (this.c.passive ? 6 : 5)); this.kv.add(V1); }
+    if (this.c.passive) { this.state = 'flee'; this.t = 4; }
+    else if (!this.aggro) { this.aggro = true; }
+    if (!this.isBoss && this.state !== 'strike' && !opts.noStagger) { this.stun = Math.max(this.stun, this.c.passive ? 0 : 0.28); }
+    if (this.hp <= 0) this.die();
+    return dmg;
+  }
+  die() {
+    this.dead = true; this.deadT = 0; this.state = 'dead';
+    if (this.tele) { this.g.fx.removeTele(this.tele); this.tele = null; }
+    this.g.onEnemyKilled(this);
+  }
+  // 공격 판정 도우미
+  playerIn(kind, opts) {
+    const P = this.g.player.pos;
+    const dx = P.x - (opts.x ?? this.pos.x), dz = P.z - (opts.z ?? this.pos.z), d = Math.hypot(dx, dz);
+    if (kind === 'ring') return d < opts.r + 0.35;
+    if (kind === 'cone') { if (d > opts.r + 0.35) return false; const a = Math.atan2(dx, dz); return Math.abs(angDiff(opts.yaw, a)) < opts.arc / 2 + 0.2 || d < 1.0; }
+    return false;
+  }
+  startAttack(kind) {
+    const g = this.g, P = g.player.pos, c = this.c, fx = g.fx;
+    this.atk = kind; this.state = 'windup'; this.hitDone = false;
+    const yaw = Math.atan2(P.x - this.pos.x, P.z - this.pos.z); this.yaw = yaw;
+    const m = this.alpha ? 1.25 : 1;
+    const self = this;
+    switch (kind) {
+      case 'bite': this.t = 0.38; break;
+      case 'charge': this.t = 0.75; this.tele = fx.telegraph('line', this.pos.x, this.pos.z, { w: 1.8, len: 12, dur: 0.75, yaw, follow: () => ({ x: self.pos.x, z: self.pos.z, yaw: self.yaw }) }); this.lockYaw = true; break;
+      case 'lunge': this.t = 0.6; this.tele = fx.telegraph('line', this.pos.x, this.pos.z, { w: 2, len: 6.5, dur: 0.6, yaw }); break;
+      case 'swipe': this.t = 0.72; this.tele = fx.telegraph('cone', this.pos.x, this.pos.z, { r: 3.8, arc: 2.2, dur: 0.72, yaw }); break;
+      case 'slam': this.t = 1.1; this.tele = fx.telegraph('ring', this.pos.x, this.pos.z, { r: 5, dur: 1.1 }); sfx.roar(); g.shake(0.3); break;
+      case 'combo': this.combo = 3; this.t = 0.42; this.tele = fx.telegraph('cone', this.pos.x, this.pos.z, { r: 3.4 * m, arc: 1.9, dur: 0.42, yaw }); break;
+      case 'pounce': {
+        const v = g.player.vel; const lx = P.x + v.x * 0.35, lz = P.z + v.z * 0.35;
+        this.land = new THREE.Vector3(lx, 0, lz); this.from = this.pos.clone();
+        this.t = 0.72; this.tele = fx.telegraph('ring', lx, lz, { r: 2.6 * m, dur: 0.72 }); sfx.roar(); break;
+      }
+      case 'swoop': {
+        this.t = 0.95; this.swoopYaw = yaw; this.from = this.pos.clone();
+        this.tele = fx.telegraph('line', this.pos.x, this.pos.z, { w: 2.4, len: Math.hypot(P.x - this.pos.x, P.z - this.pos.z) + 6, dur: 0.95, yaw });
+        sfx.screech(); break;
+      }
+    }
+  }
+  strike() {
+    const g = this.g, c = this.c, m = this.alpha ? 1.25 : 1, dm = (k) => c.dmg[k] * m * g.mode.enemyDmg;
+    this.tele = null;
+    switch (this.atk) {
+      case 'bite': {
+        const P = g.player.pos, d = Math.hypot(P.x - this.pos.x, P.z - this.pos.z);
+        if (d < this.r + 1.7 && Math.abs(angDiff(this.yaw, Math.atan2(P.x - this.pos.x, P.z - this.pos.z))) < 1.3) g.hurtPlayer(dm('bite'), this.pos, 0.6, this);
+        this.lunge = 0.35; if (this.afterBite) { this.state = this.afterBite; this.afterBite = null; this.t = 1.3; this.cd = rand(2.5, 4.5); } else { this.state = 'recover'; this.t = this.type === 'wolf' ? rand(0.7, 1.2) : 1.0; } break;
+      }
+      case 'charge': this.state = 'dash'; this.t = 0.85; this.dashSp = 16; break;
+      case 'lunge': this.state = 'dash'; this.t = 0.32; this.dashSp = 20; break;
+      case 'swipe': {
+        if (this.playerIn('cone', { r: 3.8, arc: 2.2, yaw: this.yaw })) g.hurtPlayer(dm('swipe'), this.pos, 1.4, this);
+        g.fx.burst(this.pos.x + Math.sin(this.yaw) * 2, this.pos.y + 1, this.pos.z + Math.cos(this.yaw) * 2, 8, 'dust');
+        this.state = 'recover'; this.t = 0.85; this.lunge = 0.5; sfx.swing(); break;
+      }
+      case 'slam': {
+        if (this.playerIn('ring', { r: 5 })) g.hurtPlayer(dm('slam'), this.pos, 2.2, this);
+        g.fx.burst(this.pos.x, this.pos.y + 0.2, this.pos.z, 30, 'dust'); g.shake(0.6); sfx.heavy();
+        this.state = 'recover'; this.t = 1.6; this.vulnerable = 1.6; break;
+      }
+      case 'combo': {
+        if (this.playerIn('cone', { r: 3.4 * m, arc: 1.9, yaw: this.yaw })) g.hurtPlayer(dm('combo'), this.pos, 0.8, this);
+        sfx.swing(); this.lunge = 0.6; this.combo--;
+        if (this.combo > 0) {
+          const P = g.player.pos; this.yaw = Math.atan2(P.x - this.pos.x, P.z - this.pos.z);
+          this.moveDir(Math.sin(this.yaw), Math.cos(this.yaw), 12, 0.08);
+          this.state = 'windup'; this.t = 0.3; this.tele = g.fx.telegraph('cone', this.pos.x, this.pos.z, { r: 3.4 * m, arc: 1.9, dur: 0.3, yaw: this.yaw });
+        } else { this.state = 'recover'; this.t = 1.1; }
+        break;
+      }
+      case 'pounce': this.state = 'leap'; this.t = 0; break;
+      case 'swoop': this.state = 'dive'; this.t = 0; this.hitDone = false; break;
+    }
+  }
+  chooseAttack(d) {
+    const A = this.c.attacks, r = this.r;
+    switch (this.type) {
+      case 'wolf': return d < r + 1.4 ? 'bite' : null;
+      case 'boar': if (d > 4 && d < 11 && this.cd <= 0) return 'charge'; return d < r + 1.3 ? 'bite' : null;
+      case 'croc': if (d < 6 && this.cd <= 0) return 'lunge'; return d < r + 1.4 ? 'bite' : null;
+      case 'bear': if (d < 3.6) return Math.random() < 0.28 && this.cd <= 0 ? 'slam' : 'swipe'; return null;
+      case 'saber': if (d > 4.5 && d < 12 && this.cd <= 0) return 'pounce'; return d < 3.3 ? 'combo' : null;
+    }
+    return null;
+  }
+  update(dt) {
+    const g = this.g, c = this.c, P = g.player.pos;
+    this.ph += dt * (this.moving > 0.1 ? this.moving * 1.6 : 1);
+    this.moving = 0;
+    if (this.flash > 0) this.flash -= dt;
+    if (this.vulnerable > 0) this.vulnerable -= dt;
+    if (this.slow > 0) this.slow -= dt;
+    this.recentDmg = Math.max(0, this.recentDmg - dt * 12);
+    if (this.dead) { this.deadT += dt; this.visual(dt); return; }
+    this.cd -= dt;
+    // 넉백
+    if (this.kv.lengthSq() > 0.01) { this.pos.x += this.kv.x * dt; this.pos.z += this.kv.z * dt; this.kv.multiplyScalar(Math.max(0, 1 - dt * 8)); }
+    const dx = P.x - this.pos.x, dz = P.z - this.pos.z, d = Math.hypot(dx, dz);
+    const night = g.night > 0.5;
+    const pAlive = g.playerAlive();
+    const sp = (this.slow > 0 ? 0.5 : 1) * this.speedMul;
+    if (c.fly) { this.updateFlyer(dt, d, pAlive); this.visual(dt); return; }
+    if (this.stun > 0) { this.stun -= dt; this.after(); this.visual(dt); return; }
+    this.t -= dt;
+    switch (this.state) {
+      case 'wander': {
+        if (this.raider) { // 밤 사냥꾼: 플레이어 또는 봉화를 노린다
+          if (pAlive) { this.state = 'chase'; break; }
+          this.moveTo(this.target.x, this.target.z, c.walk * sp, dt); if (this.t <= 0) this.pickWander();
+          break;
+        }
+        if (Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z) > 1) this.moveTo(this.target.x, this.target.z, c.walk * sp, dt);
+        if (this.t <= 0) this.pickWander();
+        if (!pAlive) break;
+        const det = (night && c.nightDetect ? c.nightDetect : c.detect) * (g.player.sprinting ? 1.4 : 1) * (g.player.crouchStealth || 1);
+        if (c.passive) { if (d < det) { this.state = 'flee'; this.t = rand(3, 5); } }
+        else if (this.aggro || (d < det && !(c.fearFire && g.playerSafe()) && (!c.territorial || d < det))) { this.state = 'chase'; this.aggro = true; if (this.isBoss) g.bossAlert(this); }
+        break;
+      }
+      case 'flee': {
+        const run = c.run * (this.type === 'deer' && this.t < 1.5 ? 0.55 : 1) * sp;
+        this.faceTo(this.pos.x - dx, this.pos.z - dz, dt, 7);
+        // 토끼: 지그재그
+        const zig = this.type === 'rabbit' ? Math.sin(this.ph * 3) * 0.8 : 0;
+        this.moveDir(Math.sin(this.yaw + zig), Math.cos(this.yaw + zig), run, dt);
+        if (this.t <= 0 && d > c.detect * 1.6) { this.state = 'wander'; this.home.set(this.pos.x, 0, this.pos.z); this.pickWander(); }
+        if (this.t <= -6) { this.state = 'wander'; this.pickWander(); }
+        break;
+      }
+      case 'chase': {
+        if (!pAlive) { this.state = 'wander'; this.aggro = this.raider; break; }
+        const lose = this.raider ? 999 : this.isBoss ? 48 : (c.detect * 2.6);
+        if (d > lose && !this.raider) { this.state = 'wander'; this.aggro = false; this.home.set(this.pos.x, 0, this.pos.z); break; }
+        if (c.water && H(this.pos.x, this.pos.z) > 0.8 && d > 6) { this.state = 'wander'; this.aggro = false; break; }
+        // 봉화 습격: 플레이어가 멀면 봉화를 공격
+        const bt = this.beaconTarget && g.beacon && g.beacon.hp > 0 && d > 14 ? g.beacon : null;
+        if (bt) {
+          const bd = Math.hypot(bt.x - this.pos.x, bt.z - this.pos.z);
+          if (bd > 2.8) { this.moveTo(bt.x, bt.z, c.run * 0.8 * sp, dt); }
+          else { this.faceTo(bt.x, bt.z, dt, 5); this.wallT = (this.wallT || 0) + dt; if (this.wallT > 1.1) { this.wallT = 0; this.lunge = 0.4; g.damageBeacon((c.wallDmg || 10) * (this.alpha ? 1.5 : 1)); } }
+          break;
+        }
+        const fs = c.fearFire ? g.playerSafe() : null;
+        if (fs) {
+          // 불빛 가장자리에서 맴돌다가 가끔 뛰어들어 문다
+          const a = Math.atan2(this.pos.x - fs.x, this.pos.z - fs.z) + (this.id % 2 ? 0.55 : -0.55) * dt;
+          const R = fs.R + 2.4;
+          this.moveTo(fs.x + Math.sin(a) * R, fs.z + Math.cos(a) * R, c.run * 0.5 * sp, dt);
+          this.faceTo(P.x, P.z, dt, 4);
+          if (this.cd <= 0 && d < fs.R + 6 && Math.random() < dt * 0.35) { this.state = 'dart'; this.t = 1.4; }
+          if (!this.raider && this.t < -10) { this.state = 'wander'; this.aggro = false; this.t = 0; }
+          break;
+        }
+        const wall = g.builds.lineBlocked(this.pos.x, this.pos.z, P.x, P.z, P.y);
+        const atk = wall ? null : this.chooseAttack(d);
+        if (atk) { this.startAttack(atk); break; }
+        if (wall && d < 6) { // 벽에 막히면 벽을 공격
+          this.faceTo(wall.mesh.position.x, wall.mesh.position.z, dt, 5); this.wallT = (this.wallT || 0) + dt;
+          if (this.wallT > (c.boss ? 1.3 : 1.0)) { this.wallT = 0; this.lunge = 0.5; g.builds.damage(wall, (c.wallDmg || 8) * (this.alpha ? 1.5 : 1), this.pos); if (c.boss) g.shake(0.15); }
+          this.moveTo(P.x, P.z, c.walk * sp, dt); break;
+        }
+        // 보스: 접근 속도 조절
+        let s = c.run * sp;
+        if (this.type === 'saber' && d < 6 && this.cd > 0) s *= 0.55;
+        this.moveTo(P.x, P.z, s, dt);
+        break;
+      }
+      case 'dart': {
+        this.moveTo(P.x, P.z, c.run * 1.1 * sp, dt);
+        if (d < this.r + 1.4) { this.startAttack('bite'); this.afterBite = 'retreat'; break; }
+        if (this.t <= 0) { this.state = 'retreat'; this.t = 1.2; this.cd = rand(2, 4); }
+        break;
+      }
+      case 'windup': {
+        if (!this.lockYaw && this.atk !== 'pounce' && this.atk !== 'lunge' && this.atk !== 'swipe') this.faceTo(P.x, P.z, dt, 3);
+        if (this.atk === 'charge') this.faceTo(P.x, P.z, dt, 1.2);
+        if (this.t <= 0) { this.lockYaw = false; this.strike(); }
+        break;
+      }
+      case 'dash': {
+        this.moveDir(Math.sin(this.yaw), Math.cos(this.yaw), this.dashSp, dt);
+        if (!this.hitDone && d < this.r + 1.1) { this.hitDone = true; g.hurtPlayer(c.dmg[this.atk] * (this.alpha ? 1.25 : 1) * g.mode.enemyDmg, this.pos, 2.0, this); }
+        if (Math.random() < 0.5) g.fx.burst(this.pos.x, this.pos.y + 0.1, this.pos.z, 1, c.water && H(this.pos.x, this.pos.z) < 0 ? 'water' : 'dust');
+        let bonk = false;
+        g.world.grid.near(this.pos.x, this.pos.z, o => { if (!(o.node && o.node.charges <= 0) && (o.x - this.pos.x) ** 2 + (o.z - this.pos.z) ** 2 < (o.r + this.r) ** 2) bonk = true; });
+        if (bonk || this.t <= 0) {
+          this.state = 'recover'; this.cd = this.type === 'boar' ? rand(3, 5) : rand(3, 4.5);
+          if (!this.hitDone) { this.t = bonk ? 1.8 : 1.3; this.vulnerable = this.t; if (bonk) { g.fx.burst(this.pos.x, this.pos.y + 0.8, this.pos.z, 10, 'spark'); sfx.hit(); g.floatAt(this, '기절!', 'warn'); } }
+          else this.t = 0.9;
+        }
+        break;
+      }
+      case 'leap': {
+        this.t += dt; const k = Math.min(1, this.t / 0.45);
+        this.pos.x = lerp(this.from.x, this.land.x, k); this.pos.z = lerp(this.from.z, this.land.z, k);
+        this.jump = Math.sin(k * Math.PI) * 2.2;
+        if (k >= 1) {
+          this.jump = 0;
+          const hit = Math.hypot(P.x - this.pos.x, P.z - this.pos.z) < 2.6 * (this.alpha ? 1.25 : 1) + 0.3;
+          g.fx.burst(this.pos.x, this.pos.y + 0.1, this.pos.z, 24, 'dust'); g.shake(0.4); sfx.heavy();
+          if (hit) { g.hurtPlayer(c.dmg.pounce * (this.alpha ? 1.25 : 1) * g.mode.enemyDmg, this.pos, 2.2, this); this.state = 'recover'; this.t = 0.8; }
+          else { this.state = 'recover'; this.t = 1.4; this.vulnerable = 1.4; g.floatAt(this, '약점 노출!', 'warn'); }
+          this.cd = rand(3.5, 5.5);
+        }
+        break;
+      }
+      case 'recover': {
+        if (this.t <= 0) this.state = this.aggro ? 'chase' : 'wander';
+        break;
+      }
+      case 'retreat': {
+        this.faceTo(this.pos.x - dx, this.pos.z - dz, dt, 6);
+        this.moveDir(Math.sin(this.yaw), Math.cos(this.yaw), c.run * 0.8 * sp, dt);
+        if (this.t <= 0) { this.state = 'chase'; if (this.type === 'saber') this.cd = 0; }
+        break;
+      }
+      case 'leave': {
+        const a = Math.atan2(this.pos.x, this.pos.z);
+        this.moveTo(Math.sin(a) * 130, Math.cos(a) * 130, c.run * 0.8, dt);
+        if (Math.hypot(this.pos.x, this.pos.z) > 100) this.remove = true;
+        break;
+      }
+    }
+    // 검치호: 짧은 시간에 큰 피해를 받으면 잠시 물러남
+    if (this.type === 'saber' && this.recentDmg > 70 && (this.state === 'chase' || this.state === 'recover')) {
+      this.state = 'retreat'; this.t = 2.2; this.recentDmg = 0; this.cd = 0;
+    }
+    this.after();
+    this.visual(dt);
+  }
+  after() {
+    const g = this.g;
+    if (this.c.fly) return;
+    g.world.collide(this.pos, this.r * 0.7);
+    if (this.state !== 'leap' && this.state !== 'dash' && this.state !== 'dart') this.fireBlock();
+    const piece = g.builds.collide(this.pos, this.r * 0.75, this.pos.y, 1.4, true);
+    if (piece && (this.state === 'chase' || this.state === 'dart' || this.state === 'dash')) {
+      this.wallT = (this.wallT || 0) + g.dt;
+      if (this.state === 'dash') { this.t = 0; }
+      if (this.wallT > 0.9) { this.wallT = 0; this.lunge = 0.45; g.builds.damage(piece, (this.c.wallDmg || 8) * (this.alpha ? 1.5 : 1), this.pos); }
+    }
+  }
+  updateFlyer(dt, d, pAlive) {
+    const g = this.g, P = g.player.pos, c = this.c;
+    this.t -= dt;
+    switch (this.state) {
+      default:
+      case 'wander': {
+        this.orbitA += dt * 0.35;
+        const cx = pAlive && d < (this.bossId ? 45 : 60) ? P.x : this.home.x, cz = pAlive && d < (this.bossId ? 45 : 60) ? P.z : this.home.z;
+        const tx = cx + Math.cos(this.orbitA) * 16, tz = cz + Math.sin(this.orbitA) * 16;
+        this.moveTo(tx, tz, c.walk, dt);
+        this.alt = lerp(this.alt, 13, dt);
+        if (pAlive && d < (this.bossId ? 34 : 26) && this.cd <= 0 && !g.playerSafe() && (this.aggro || this.bossId || g.day >= 3)) { this.startAttack('swoop'); if (this.bossId) g.bossAlert(this); }
+        break;
+      }
+      case 'windup': this.faceTo(P.x, P.z, dt, 2); if (this.t <= 0) this.strike(); break;
+      case 'dive': {
+        this.t += dt;
+        this.moveDir(Math.sin(this.swoopYaw), Math.cos(this.swoopYaw), c.run, dt);
+        this.yaw = this.swoopYaw;
+        this.alt = Math.max(0.6, this.alt - dt * 24);
+        if (!this.hitDone && this.alt < 3 && d < 2.4) { this.hitDone = true; g.hurtPlayer(c.dmg.swoop * g.mode.enemyDmg, this.pos, 1.5, this); }
+        if (this.t > 1.1) { this.state = 'landed'; this.t = 1.8; this.vulnerable = 1.8; this.cd = this.bossId ? rand(2.5, 4) : rand(5, 8); g.fx.burst(this.pos.x, H(this.pos.x, this.pos.z) + 0.2, this.pos.z, 14, 'dust'); }
+        break;
+      }
+      case 'landed': this.alt = lerp(this.alt, 0.3, dt * 6); if (this.t <= 0) { this.state = 'wander'; } break;
+      case 'leave': this.alt += dt * 6; this.moveTo(this.pos.x * 2, this.pos.z * 2, c.walk, dt); if (this.alt > 40) this.remove = true; break;
+    }
+    if (this.state === 'wander' && this.alt > 2 && this.cd > 0) this.cd -= 0;
+  }
+  playAct(k) {
+    if (!this.mixer) return; const a = this.acts[k] || (k === 'run' ? this.acts.walk : null) || this.acts.idle; if (!a || a === this.curAct) return;
+    a.reset().setEffectiveWeight(1).fadeIn(0.18).play(); if (k === 'death' || k === 'attack') { a.setLoop(k === 'death' ? THREE.LoopOnce : THREE.LoopRepeat); a.clampWhenFinished = true; }
+    if (this.curAct) this.curAct.fadeOut(0.18); this.curAct = a;
+  }
+  canBeHit() { return !this.dead && (!this.c.fly || this.alt < 3.2); }
+  visual(dt) {
+    const c = this.c;
+    let y = H(this.pos.x, this.pos.z);
+    if (c.water) y = Math.max(y, -0.35);
+    if (c.fly) y += this.alt;
+    this.pos.y = y;
+    this.root.position.set(this.pos.x, y + (this.jump || 0), this.pos.z);
+    this.root.rotation.y = this.yaw;
+    const mv = this.moving / (c.run || 1);
+    const b = this.body;
+    if (this.mixer) {
+      this.playAct(this.dead ? 'death' : (this.state === 'windup' || this.state === 'dash' || this.state === 'leap' || this.lunge > 0.2) ? 'attack' : this.flash > 0.1 ? 'hurt' : this.moving > c.walk * 1.3 ? 'run' : this.moving > 0.1 ? 'walk' : 'idle');
+      if (this.curAct) this.curAct.timeScale = this.moving > 0.1 ? clamp(this.moving / (this.moving > c.walk * 1.3 ? c.run : c.walk), 0.6, 1.6) : 1;
+      this.mixer.update(dt);
+    }
+    let bob = this.mixer ? 0 : Math.abs(Math.sin(this.ph * 3.2)) * c.bob * Math.min(1, this.moving / 2) * (c.size);
+    if (this.legU) {
+      const stride = { rabbit: 0.55, deer: 1.9, boar: 1.1, ashboar: 1.2, wolf: 1.5, snowwolf: 1.6, saber: 2.3, bear: 1.5, croc: 2.2, eagle: 1 }[this.type] || 1.4;
+      const sp = this.dead ? 0 : this.moving;
+      const fly = c.fly && this.state !== 'landed';
+      this.legPh += dt * (fly ? (this.state === 'dive' ? 2 : 6.5) : sp / stride * Math.PI * 2);
+      const want = this.dead ? 0 : fly ? (this.state === 'dive' ? 0.15 : 0.5) : sp > 0.1 ? Math.min(this.type === 'croc' ? 1 : 0.62, 0.22 + sp / (c.run || 6) * 0.45) : 0;
+      this.legAmp += (want - this.legAmp) * Math.min(1, dt * 8);
+      this.legU.uLeg.value.set(this.legPh, this.legAmp, 0, 0);
+      bob = Math.abs(Math.sin(this.legPh)) * c.bob * 0.35 * Math.min(1, sp / 3) * c.size;
+    }
+    b.position.set(0, bob, 0); b.rotation.set(this.legU ? Math.sin(this.legPh * 2) * 0.025 * mv : Math.sin(this.ph * 6.4) * 0.05 * mv, 0, 0); b.scale.set(1, 1, 1);
+    if (this.lunge > 0) { b.position.z += this.lunge * c.size * 0.4; this.lunge = Math.max(0, this.lunge - dt * 2); }
+    if (this.state === 'windup' && !c.fly) { const s = 1 - 0.07; b.scale.set(1.03, s, 1.03); b.position.x = Math.sin(this.ph * 50) * 0.04; if (this.type === 'bear' && this.atk === 'slam') { b.rotation.x = -0.3; b.position.y = 0.3; } }
+    if (this.state === 'recover' && this.vulnerable > 0) { b.rotation.z = Math.sin(this.ph * 8) * 0.08; }
+    if (c.fly) {
+      const diving = this.state === 'dive' || this.state === 'windup';
+      b.rotation.x = diving ? 0.7 : this.state === 'landed' ? 0 : 0.95;
+      b.rotation.z = this.state === 'wander' ? 0.35 : 0;
+      b.position.y = Math.sin(this.ph * 2) * 0.3;
+      const flap = 1 + Math.sin(this.ph * (this.state === 'landed' ? 1 : 5)) * 0.07;
+      b.scale.set(this.legU ? 1 : flap, 1, 1);
+    }
+    if (this.dead) {
+      const k = Math.min(1, this.deadT / 0.6);
+      if (!this.acts?.death) b.rotation.z = k * Math.PI / 2 * (this.id % 2 ? 1 : -1);
+      b.position.y = -Math.max(0, this.deadT - 2.5) * 0.6 + (c.fly ? -this.alt : 0) + k * this.r * 0.4;
+    }
+    const f = this.flash > 0 ? 1 : 0, v = this.vulnerable > 0 ? 0.35 + 0.25 * Math.sin(this.ph * 20) : 0;
+    for (const m of this.mats) { if (!m.emissive) continue; if (f) { m.emissive.setRGB(0.9, 0.15, 0.1); m.emissiveIntensity = 1; } else if (v > 0) { m.emissive.setRGB(1, 0.8, 0.2); m.emissiveIntensity = v; } else { m.emissiveIntensity = 0; } }
+  }
+  dispose() {
+    this.g.scene.remove(this.root);
+    if (this.tele) this.g.fx.removeTele(this.tele);
+    for (const m of this.mats) m.dispose();
+  }
+}

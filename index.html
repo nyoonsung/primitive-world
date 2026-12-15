@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>원시의 경계</title>
+<meta name="claude:search" content="원시의 경계는 브라우저에서 바로 하는 3D 원시 오픈월드 생존·건축 게임이다. 원시인이나 여전사로 섬에서 나무·돌·섬유를 모아 몽둥이, 돌창, 활, 흑요석 단검을 만들고 벽과 지붕을 올려 집을 짓는다. 늑대·곰·검치호를 상대하며 8장의 여정을 거쳐 언덕 정상에 봉화를 올리면 엔딩을 본다. 마인크래프트와 포트나이트를 섞은 듯한 서바이벌 크래프팅 게임.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--panel:rgba(26,19,13,.78);--line:rgba(255,222,180,.16);--ink:#f3e6d0;--dim:#bba98e;--ember:#ff8a3d;--hp:#e0473a;--st:#e6c648;--hu:#d98b3a;--wa:#57c0e6;--good:#8fd66a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#120d09;color:var(--ink);font:15px/1.45 'Noto Sans KR',system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;cursor:pointer}
+.disp{font-family:'Black Han Sans','Noto Sans KR',sans-serif;font-weight:400;letter-spacing:.01em}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<style>
+#load{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 70%,#3a2213 0%,#120d09 70%);z-index:50}
+#load .box{width:min(420px,86vw);text-align:center}
+#load h1{font-size:clamp(40px,9vw,64px);margin:0 0 6px;color:#ffd9a8;text-shadow:0 4px 0 #5a2a10}
+#load p{color:var(--dim);margin:0 0 22px}
+.lbar{height:10px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;border:1px solid var(--line)}
+.lbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#c9531e,#ffb35a);transition:width .2s}
+#lmsg{margin-top:10px;font-size:13px;color:var(--dim)}
+</style>
+<div id="load"><div class="box"><h1 class="disp">원시의 경계</h1><p>섬이 깨어나고 있다…</p><div class="lbar"><i id="lfill"></i></div><div id="lmsg">모델을 불러오는 중</div></div></div>
+
+<style>
+#title{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;justify-content:space-between;padding:clamp(16px,4vw,40px);background:linear-gradient(180deg,rgba(10,6,4,.55) 0%,rgba(10,6,4,0) 35%,rgba(10,6,4,0) 55%,rgba(10,6,4,.85) 100%)}
+#title .logo h1{font-size:clamp(44px,9vw,92px);line-height:1;margin:0;color:#ffdcae;text-shadow:0 5px 0 #4a200a,0 0 40px rgba(255,120,40,.35)}
+#title .logo p{margin:8px 0 0;color:#f0d8b8;max-width:560px;font-size:clamp(14px,2vw,17px);text-shadow:0 1px 4px #000}
+.tbot{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;align-items:end}
+@media(max-width:760px){.tbot{grid-template-columns:minmax(0,1fr)}}
+.chars{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--panel);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;text-align:left;transition:border-color .15s,transform .15s}
+.card:hover{transform:translateY(-2px)}
+.card.on{border-color:var(--ember);box-shadow:0 0 0 3px rgba(255,138,61,.18)}
+.card b{font-size:19px;display:block}
+.card small{color:var(--dim);display:block;margin:2px 0 6px}
+.card .st{font-size:12px;color:#e8d4b4}
+.lbl{font-size:13px;color:var(--dim);margin:0 0 6px}
+.modes{display:flex;gap:8px;margin-bottom:12px}
+.mode{flex:1;background:var(--panel);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;text-align:left}
+.mode.on{border-color:var(--ember)}
+.mode b{display:block;font-size:16px}.mode span{font-size:12px;color:var(--dim)}
+.go{width:100%;padding:16px;border:0;border-radius:14px;background:linear-gradient(180deg,#ff9a4a,#d9581f);color:#2a1206;font-size:22px;box-shadow:0 5px 0 #7a2c0c;min-height:56px}
+.go:active{transform:translateY(3px);box-shadow:0 2px 0 #7a2c0c}
+.small-links{display:flex;gap:14px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--dim)}
+.small-links button{background:none;border:0;color:#f0c890;text-decoration:underline;padding:6px 0}
+</style>
+<div id="title" class="hide">
+  <div class="logo"><h1 class="disp">원시의 경계</h1><p>부족을 잃고 낯선 섬에 홀로 남았다. 나무를 베고 돌을 모아 도구를 만들고, 벽과 지붕을 올려 집을 지어라. 돌에서 청동으로, 청동에서 철로. 섬의 왕들을 쓰러뜨리고 봉화를 올린 뒤, 큰 카누로 바다를 건너 부족에게 돌아가라.</p></div>
+  <div class="tbot">
+    <div>
+      <p class="lbl">생존자 선택</p>
+      <div class="chars" id="chars"></div>
+    </div>
+    <div>
+      <p class="lbl">여정</p>
+      <div class="modes" id="modes"></div>
+      <button class="go disp" id="startBtn">사냥을 시작한다</button>
+      <div class="small-links"><button id="helpBtn">조작법</button><span id="record"></span></div>
+    </div>
+  </div>
+</div>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;z-index:10}
+.pnl{background:var(--panel);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(3px)}
+#stats{position:absolute;left:14px;top:14px;padding:10px 12px;width:min(250px,46vw);display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:22px minmax(0,1fr) 34px;align-items:center;gap:6px;font-size:12px}
+.bar svg{width:18px;height:18px}
+.bar .t{height:9px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar .t i{display:block;height:100%;border-radius:5px;transition:width .15s}
+.bar span{text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+.lives{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--dim);margin-top:2px}
+.lives i{width:12px;height:12px;border-radius:50%;background:var(--ember);display:inline-block;box-shadow:0 0 6px rgba(255,138,61,.6)}
+.lives i.off{background:#3a2e24;box-shadow:none}
+#clock{position:absolute;left:50%;top:12px;transform:translateX(-50%);text-align:center;padding:7px 18px 8px;min-width:220px}
+#clock .d{font-size:22px;line-height:1.1}
+#clock .ph{font-size:12px;color:var(--dim)}
+#clock .pr{height:5px;border-radius:3px;margin-top:6px;background:linear-gradient(90deg,#f6c76b 0 60%,#c76a4a 60% 66%,#2b3a6a 66% 96%,#f6c76b 96%);position:relative}
+#clock .pr b{position:absolute;top:-3px;width:3px;height:11px;background:#fff;border-radius:2px;box-shadow:0 0 4px #000}
+#obj{position:absolute;right:14px;top:252px;width:236px;font-size:13px;padding:9px 12px;line-height:1.55}
+#obj>b{color:var(--ember);font-weight:700;display:block;margin-bottom:3px}
+.qsteps b{color:#ffdcae}
+#wp{position:absolute;left:0;top:0;display:none;pointer-events:none}
+#wp i{position:absolute;left:-9px;top:-9px;width:18px;height:18px;transform:rotate(45deg);border:2.5px solid #ffb060;background:rgba(255,138,61,.35);box-shadow:0 0 10px rgba(255,138,61,.7)}
+#wp span{position:absolute;left:0;top:14px;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:700;color:#ffe0b8;text-shadow:0 1px 3px #000}
+#cross.aim{background:rgba(255,200,120,.95);box-shadow:0 0 0 2px rgba(0,0,0,.4),0 0 0 9px rgba(255,220,180,.25)}
+#fade{position:fixed;inset:0;background:#05060c;opacity:0;pointer-events:none;z-index:35}
+#endcap{position:fixed;left:0;right:0;bottom:16%;text-align:center;z-index:36;font-size:clamp(26px,5vw,48px);color:#ffe2b8;text-shadow:0 3px 12px #000;animation:tin 1.2s}
+#mapbox{position:absolute;right:14px;top:14px;padding:8px;width:236px;display:grid;justify-items:center}
+#mapbox>div{width:100%}
+#mini{width:160px;height:160px;display:block;border-radius:50%}
+#fire{margin-top:6px;font-size:12px}
+#fire .t{height:7px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:3px}
+#fire .t i{display:block;height:100%;background:linear-gradient(90deg,#d9581f,#ffc060)}
+#zone{font-size:12px;color:var(--dim);text-align:center;margin-top:4px}
+#inv{position:absolute;left:14px;bottom:14px;padding:8px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:min(250px,46vw)}
+.it{display:flex;align-items:center;gap:5px;font-size:12px;padding:3px 5px;border-radius:7px;background:rgba(255,255,255,.04)}
+.it svg{width:16px;height:16px;flex:none}
+.it b{font-variant-numeric:tabular-nums}
+.it.pop{animation:pop .35s}
+@keyframes pop{40%{background:rgba(255,170,90,.45);transform:scale(1.12)}}
+#bar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;padding:6px}
+.slot{width:58px;height:58px;border-radius:10px;background:rgba(255,255,255,.05);border:1.5px solid transparent;position:relative;display:grid;place-items:center;font-size:11px;text-align:center;line-height:1.1}
+.slot.on{border-color:var(--ember);background:rgba(255,138,61,.14)}
+.slot.lock{opacity:.35}
+.slot .k{position:absolute;left:4px;top:2px;font-size:10px;color:var(--dim)}
+.slot .n{position:absolute;right:4px;bottom:2px;font-size:11px;font-weight:700}
+.slot .lv{position:absolute;right:4px;top:2px;font-size:10px;color:var(--ember)}
+.slot svg{width:26px;height:26px;display:block;margin:0 auto 2px}
+.sep{width:1px;background:var(--line);margin:4px 2px}
+#prompt{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);padding:7px 14px;font-size:14px;white-space:nowrap}
+#prompt kbd,.kb{display:inline-block;min-width:22px;padding:1px 6px;border-radius:5px;background:#f3e6d0;color:#2a1a0e;font:700 12px/18px 'Noto Sans KR';text-align:center;margin-right:6px}
+#toasts{position:absolute;left:50%;top:128px;transform:translateX(-50%);display:grid;gap:6px;justify-items:center;width:min(560px,92vw)}
+.toast{padding:8px 16px;border-radius:10px;background:rgba(20,14,10,.86);border:1px solid var(--line);font-size:14px;text-align:center;animation:tin .25s}
+.toast.warn{border-color:#ff6a3d;color:#ffd0b0}
+.toast.big{font-size:20px;font-family:'Black Han Sans','Noto Sans KR';padding:10px 22px;color:#ffe2b8}
+.toast.good{border-color:#8fd66a}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}}
+#boss{position:absolute;left:50%;top:84px;transform:translateX(-50%);width:min(460px,80vw);text-align:center}
+#boss .nm{font-size:16px;color:#ffd2b0;text-shadow:0 1px 3px #000}
+#boss .t{height:12px;border-radius:6px;background:rgba(0,0,0,.5);border:1px solid rgba(255,120,80,.5);overflow:hidden}
+#boss .t i{display:block;height:100%;background:linear-gradient(90deg,#9a1c14,#e2472e)}
+#vig{position:absolute;inset:0;pointer-events:none;transition:opacity .3s;opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(160,0,0,.55) 100%)}
+#cold{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 50%,rgba(120,190,255,.45) 100%);transition:opacity .5s}
+#hit{position:absolute;inset:0;pointer-events:none;background:rgba(200,20,10,.28);opacity:0;transition:opacity .25s}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:rgba(255,240,220,.7);box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+#ftl{position:absolute;inset:0;overflow:hidden}
+.ftxt{position:absolute;left:0;top:0;font:900 18px 'Noto Sans KR';color:#fff;text-shadow:0 2px 0 #000,0 0 6px #000;white-space:nowrap;will-change:transform}
+.ftxt.crit{color:#ffd040;font-size:22px}.ftxt.ph{color:#ff6a50}.ftxt.res{color:#c8f0a0;font-size:15px}.ftxt.warn{color:#ffb050;font-size:16px}
+.ehp{position:absolute;left:0;top:0;width:52px;height:6px;border-radius:3px;background:rgba(0,0,0,.6);overflow:hidden;transform:translate(-50%,-50%)}
+.ehp i{display:block;height:100%;background:#e0473a}
+#tip{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--dim);padding:8px 10px;line-height:1.7}
+@media(max-width:760px){#tip{display:none}#obj{top:auto;bottom:auto;right:auto;left:14px;top:150px;width:min(220px,44vw);font-size:11.5px;padding:6px 9px}#mapbox{width:120px;padding:6px}#mini{width:106px;height:106px}#clock{min-width:150px;padding:6px 10px}#clock .d{font-size:18px}.slot{width:46px;height:46px}.slot svg{width:20px;height:20px}#bar{bottom:auto;top:auto}}
+</style>
+<div id="hud" class="hide">
+  <div id="vig"></div><div id="cold"></div><div id="hit"></div>
+  <div id="ftl"></div>
+  <div id="stats" class="pnl"></div>
+  <div id="clock" class="pnl"><div class="d disp" id="dayT">1일째</div><div class="ph" id="phT">낮</div><div class="pr"><b id="phB"></b></div></div>
+  <div id="obj" class="pnl"></div>
+  <div id="boss" class="hide"><div class="nm disp" id="bossN"></div><div class="t"><i id="bossF"></i></div></div>
+  <div id="toasts"></div>
+  <div id="mapbox" class="pnl"><canvas id="mini" width="160" height="160"></canvas><div id="fire">모닥불 <span id="fireP"></span><div class="t"><i id="fireF"></i></div></div><div id="zone"></div></div>
+  <div id="inv" class="pnl"></div>
+  <div id="prompt" class="pnl hide"></div>
+  <div id="bar" class="pnl"></div>
+  <div id="tip" class="pnl"></div>
+  <div id="cross" class="hide"></div>
+</div>
+
+<style>
+.modal{position:fixed;inset:0;z-index:40;display:grid;place-items:center;background:rgba(8,5,3,.62);padding:16px}
+.sheet{background:#21170f;border:1px solid var(--line);border-radius:18px;padding:20px;width:min(760px,100%);max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.sheet h2{margin:0 0 4px;font-size:30px;color:#ffdcae}
+.sheet .sub{color:var(--dim);margin:0 0 14px;font-size:14px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.rc{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.rc b{font-size:16px}.rc p{margin:0;font-size:12.5px;color:var(--dim);flex:1}
+.cost{display:flex;flex-wrap:wrap;gap:4px}
+.cost span{font-size:12px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.07)}
+.cost span.no{background:rgba(224,71,58,.25);color:#ffb0a8}
+.rc button{border:0;border-radius:9px;padding:9px;background:#ff8a3d;color:#2a1206;font-weight:700;min-height:40px}
+.rc button:disabled{background:#3a2e24;color:#8a7a66;cursor:default}
+.rc .tag{font-size:11px;color:#ffb070}
+.rc.done{opacity:.5}
+.row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.06);border-radius:11px;padding:11px 18px;min-height:44px}
+.btn.pri{background:#ff8a3d;color:#2a1206;border:0;font-weight:700}
+.perks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:640px){.perks{grid-template-columns:minmax(0,1fr)}}
+.perk{background:rgba(255,255,255,.05);border:1.5px solid var(--line);border-radius:14px;padding:16px;text-align:left;min-height:120px}
+.perk:hover,.perk:focus-visible{border-color:var(--ember);outline:none;background:rgba(255,138,61,.1)}
+.perk b{display:block;font-size:19px;margin-bottom:6px;color:#ffdcae}
+.perk span{font-size:13.5px;color:#e6d2b2}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px;font-size:14px}
+.keys div{display:flex;align-items:center;gap:6px}
+.res{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:8px 0}
+.res div{background:rgba(255,255,255,.05);border-radius:12px;padding:10px 12px}
+.res b{display:block;font-size:24px;color:#ffdcae}
+.res span{font-size:12px;color:var(--dim)}
+.tog{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+</style>
+<div id="modal" class="modal hide"><div class="sheet" id="sheet"></div></div>
+
+<style>
+#touch{position:fixed;inset:0;z-index:12;pointer-events:none}
+#joy{position:absolute;width:120px;height:120px;border-radius:50%;border:2px solid rgba(255,230,200,.3);background:rgba(0,0,0,.18);display:none;pointer-events:none}
+#joy i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:rgba(255,230,200,.45)}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;border:2px solid rgba(255,230,200,.35);background:rgba(30,20,12,.55);color:#f3e6d0;font-weight:700;font-size:13px;display:grid;place-items:center}
+.tb:active,.tb.on{background:rgba(255,138,61,.55)}
+</style>
+<div id="touch" class="hide">
+  <div id="joy"><i></i></div>
+  <button class="tb" data-a="attack" style="right:22px;bottom:110px;width:84px;height:84px;font-size:16px">공격</button>
+  <button class="tb" data-a="block" style="right:30px;bottom:206px;width:56px;height:56px">막기</button>
+  <button class="tb" data-a="jump" style="right:118px;bottom:40px;width:60px;height:60px">점프</button>
+  <button class="tb" data-a="dodge" style="right:118px;bottom:112px;width:56px;height:56px">구르기</button>
+  <button class="tb" data-a="interact" style="right:116px;bottom:180px;width:60px;height:60px">E</button>
+  <button class="tb" data-a="sprint" style="right:96px;bottom:254px;width:50px;height:50px">달리기</button>
+  <button class="tb" data-a="build" style="right:196px;bottom:22px;width:52px;height:52px">건축</button>
+  <button class="tb" data-a="craft" style="right:256px;bottom:22px;width:52px;height:52px">제작</button>
+  <button class="tb" data-a="eat" style="right:316px;bottom:22px;width:52px;height:52px">먹기</button>
+  <button class="tb" data-a="off" style="right:376px;bottom:22px;width:52px;height:52px">보조</button>
+  <button class="tb" data-a="pause" style="right:260px;top:14px;width:44px;height:44px">II</button>
+</div>
+
+
+<style>
+@media (pointer:coarse){
+  #tip,#inv,#zone,#fire{display:none!important}
+  #stats{width:168px;padding:6px 8px;gap:3px;left:8px;top:8px}
+  .bar{font-size:10px;grid-template-columns:16px minmax(0,1fr) 26px}.bar svg{width:14px;height:14px}
+  #clock{top:6px;min-width:150px;padding:4px 10px}#clock .d{font-size:16px}
+  #mapbox{right:8px;top:8px;width:auto;padding:5px}#mini{width:104px;height:104px}
+  #obj{left:8px!important;top:112px!important;width:190px!important;font-size:11px!important;padding:6px 8px!important;line-height:1.4}
+  #bar{left:8px;bottom:8px;transform:none;padding:4px;gap:3px}
+  .slot{width:40px;height:40px;font-size:0}.slot svg{width:20px;height:20px;margin:0}.slot .k{font-size:9px}
+  #bar .slot:nth-last-child(-n+2){display:none}
+  #prompt{bottom:60px;font-size:12px}
+  #toasts{top:64px}.toast{font-size:12px;padding:6px 10px}.toast.big{font-size:16px}
+  #boss{top:58px}
+  .tb[data-a=attack]{right:18px!important;bottom:62px!important;width:76px!important;height:76px!important}
+  .tb[data-a=jump]{right:104px!important;bottom:14px!important;width:54px!important;height:54px!important}
+  .tb[data-a=dodge]{right:104px!important;bottom:76px!important;width:50px!important;height:50px!important}
+  .tb[data-a=interact]{right:164px!important;bottom:36px!important;width:56px!important;height:56px!important;font-size:16px}
+  .tb[data-a=block]{right:22px!important;bottom:150px!important;width:50px!important;height:50px!important}
+  .tb[data-a=sprint]{right:84px!important;bottom:140px!important;width:46px!important;height:46px!important}
+  .tb[data-a=craft]{right:232px!important;bottom:12px!important;width:46px!important;height:46px!important}
+  .tb[data-a=build]{right:284px!important;bottom:12px!important;width:46px!important;height:46px!important}
+  .tb[data-a=eat]{right:336px!important;bottom:12px!important;width:46px!important;height:46px!important}
+  .tb[data-a=off]{right:388px!important;bottom:12px!important;width:46px!important;height:46px!important}
+  .tb[data-a=pause]{right:128px!important;top:8px!important;width:40px!important;height:40px!important}
+  .tb{font-size:11px}
+}
+@media (max-height:520px){
+  #title{padding:12px 18px}#title .logo h1{font-size:40px}#title .logo p{display:none}
+  .card{padding:8px 10px}.card .st+.st{display:none}.card b{font-size:16px}
+  .mode span{display:none}.go{min-height:44px;padding:10px;font-size:18px}
+  .sheet{padding:14px}.sheet h2{font-size:22px}.rgrid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+}
+#rot{position:fixed;inset:0;z-index:60;display:none;place-items:center;text-align:center;background:#120d09;color:#ffdcae;font-size:20px;padding:30px}
+@media (pointer:coarse) and (orientation:portrait){#rot{display:grid}}
+</style>
+<div id="rot"><div><div class="disp" style="font-size:34px;margin-bottom:10px">원시의 경계</div>휴대폰을 가로로 돌려 주세요</div></div>
+<script src="game.js"></script>
+</body>
+</html>
