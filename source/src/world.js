@@ -65,6 +65,65 @@ function camFadeFrag(sh, near, far) {
   sh.fragmentShader = 'uniform vec3 uFocus;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FADE_GLSL(near, far));
 }
 
+// ---------- 인스턴스 컬링 + LOD (대형 게임식): 화면 밖·안개 너머는 그리지 않고, 먼 나무는 단순한 모델로
+const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _m4 = new THREE.Matrix4();
+class InstCuller {
+  constructor(im, opt = {}) {
+    this.im = im; this.n = im.count; this.far = opt.far || 1e9; this.lodDist = opt.lodDist || 0; this.lod = opt.lod || null; this.shadowDist = opt.shadowDist || 0;
+    this.M = new Float32Array(im.instanceMatrix.array.subarray(0, this.n * 16));
+    this.C = im.instanceColor ? new Float32Array(im.instanceColor.array.subarray(0, this.n * 3)) : null;
+    if (!im.geometry.boundingSphere) im.geometry.computeBoundingSphere();
+    this.gs = im.geometry.boundingSphere;
+    this.P = new Float32Array(this.n * 4);
+    for (let i = 0; i < this.n; i++) this.calc(i);
+    im.frustumCulled = false;
+    im.setMatrixAt = (i, m) => { if (i >= this.n) return; m.toArray(this.M, i * 16); this.calc(i); this.dirty = true; };
+    im.setColorAt = (i, c) => { if (!this.C || i >= this.n) return; c.toArray(this.C, i * 3); this.dirty = true; };
+    if (this.lod) { this.lod.frustumCulled = false; this.lod.castShadow = false; this.lod.receiveShadow = true; }
+  }
+  calc(i) {
+    const o = i * 16, M = this.M, c = this.gs.center;
+    const sx = Math.hypot(M[o], M[o + 1], M[o + 2]), sy = Math.hypot(M[o + 4], M[o + 5], M[o + 6]), sz = Math.hypot(M[o + 8], M[o + 9], M[o + 10]);
+    const p = i * 4;
+    this.P[p] = M[o + 12] + c.x * sx; this.P[p + 1] = M[o + 13] + c.y * sy; this.P[p + 2] = M[o + 14] + c.z * sz;
+    this.P[p + 3] = this.gs.radius * Math.max(sx, sy, sz);
+  }
+  update(cam, fogFar) {
+    const far = Math.min(this.far, fogFar), f2 = far * far, l2 = this.lodDist * this.lodDist;
+    const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
+    const A = this.im.instanceMatrix.array, AC = this.im.instanceColor ? this.im.instanceColor.array : null;
+    const L = this.lod, LA = L ? L.instanceMatrix.array : null, LC = L && L.instanceColor ? L.instanceColor.array : null;
+    let n = 0, ln = 0;
+    for (let i = 0; i < this.n; i++) {
+      const p = i * 4, r = this.P[p + 3];
+      if (r === 0) continue;
+      const dx = this.P[p] - cx, dy = this.P[p + 1] - cy, dz = this.P[p + 2] - cz, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > (far + r) * (far + r)) continue;
+      _sph.center.set(this.P[p], this.P[p + 1], this.P[p + 2]); _sph.radius = r + 1.5;
+      // 가까운 것은 화면 밖이어도 그림자를 드리우므로 남긴다
+      if (d2 > 2025 && !_fr.intersectsSphere(_sph)) continue;
+      const toLod = L && d2 > l2;
+      const dst = toLod ? LA : A, k = toLod ? ln++ : n++;
+      dst.set(this.M.subarray(i * 16, i * 16 + 16), k * 16);
+      if (this.C) (toLod ? LC : AC)?.set(this.C.subarray(i * 3, i * 3 + 3), k * 3);
+    }
+    this.im.count = n; this.im.instanceMatrix.needsUpdate = true; if (AC) this.im.instanceColor.needsUpdate = true;
+    if (L) { L.count = ln; L.instanceMatrix.needsUpdate = true; if (LC) L.instanceColor.needsUpdate = true; }
+  }
+}
+function lodPine() {
+  const parts = [];
+  for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(1.7 - i * 0.45, 2.0, 6, 1, true); g.translate(0, 1.5 + i * 1.25, 0); parts.push(g.toNonIndexed()); }
+  const g = mergeGeometries(parts); const c = []; const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const v = 0.75 + (p.getY(i) % 1.25) * 0.15; c.push(v, v, v); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
+}
+function lodOak() {
+  const g = new THREE.IcosahedronGeometry(1.9, 0).toNonIndexed(); g.scale(1.05, 0.85, 1.05); g.translate(0, 3.55, 0);
+  const c = []; const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const v = 0.6 + (p.getY(i) - 2) * 0.12; c.push(v, v, v); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
+}
+
 // 층층이 처진 가지를 가진 침엽수 (가지 끝은 밝고 안쪽은 어둡게 — 간이 AO)
 function makePine() {
   const pos = [], colr = [], tiers = 7;
@@ -239,7 +298,8 @@ export class World {
             float wt[5]; wt[0] = vW0.x * k; wt[1] = vW0.y * k; wt[2] = wr; wt[3] = vW0.w * k; wt[4] = vW1.x * k;
             vec2 uv = vWP.xz * 0.23; vec2 ruv = mix(uv, vec2(vWP.x + vWP.z, vWP.y) * 0.2, smoothstep(0.3, 0.6, slope));
             vec3 acc = vec3(0.0); vec4 nacc = vec4(0.0); float ws = 0.0;
-            for (int i = 0; i < 5; i++) { if (wt[i] < 0.01) continue; vec2 u = i == 2 ? ruv : uv; vec4 d = sampD(u, float(i)); float hw = wt[i] * (0.6 + dot(d.rgb, vec3(0.33)) * 0.8); hw = hw * hw; acc += d.rgb * hw; nacc += sampN(u, float(i)) * hw; ws += hw; }
+            bool farT = length(vWP - cameraPosition) > 55.0; // 먼 지형은 텍스처 샘플 수를 줄인다 (LOD 셰이딩)
+            for (int i = 0; i < 5; i++) { if (wt[i] < (farT ? 0.06 : 0.01)) continue; vec2 u = i == 2 ? ruv : uv; vec4 d = farT ? texture(tD, vec3(u * 0.27 + 0.13, float(i))) : sampD(u, float(i)); float hw = wt[i] * (0.6 + dot(d.rgb, vec3(0.33)) * 0.8); hw = hw * hw; acc += d.rgb * hw; nacc += (farT ? vec4(0.5, 0.5, 1.0, 0.85) : sampN(u, float(i))) * hw; ws += hw; }
             acc /= max(ws, 1e-4); nacc /= max(ws, 1e-4);
             acc = mix(acc, vec3(0.93, 0.95, 0.98), vW1.y * smoothstep(0.15, 0.0, slope - 0.25 * vW1.y));
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
@@ -456,6 +516,17 @@ export class World {
       }
     }
     for (const k in this.im) { this.im[k].instanceMatrix.needsUpdate = true; if (this.im[k].instanceColor) this.im[k].instanceColor.needsUpdate = true; this.im[k].computeBoundingSphere(); }
+    this.cullers = [];
+    const FAR = { trunk: 400, pine: 400, oak: 400, rock: 400, oreRock: 160, oreGem: 120, stone: 120, bush: 140, berry: 90, herb: 90, fiber: 90, obs: 160, clay: 90, mush: 70, nest: 90 };
+    for (const k in this.im) {
+      const im = this.im[k]; let lod = null;
+      if (k === 'pine' || k === 'oak') {
+        lod = new THREE.InstancedMesh(k === 'pine' ? lodPine() : lodOak(), im.material, im.count); lod.count = 0;
+        if (im.instanceColor) lod.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
+        this.scene.add(lod);
+      }
+      this.cullers.push(new InstCuller(im, { far: FAR[k] || 200, lod, lodDist: 60 }));
+    }
     // 임시 배치 마커 제거
     for (const [, arr] of this.grid.map) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].tmp) arr.splice(i, 1);
 
@@ -655,8 +726,16 @@ export class World {
     }
     im.count = c; im.receiveShadow = false; im.castShadow = false; mat.envMapIntensity = 0.3;
     this.scene.add(im); this.grass = im;
+    this.grassCuller = new InstCuller(im, { far: 65 });
   }
 
+  cull(cam) {
+    cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
+    const fogFar = (this.scene.fog ? this.scene.fog.far : 400) + 15;
+    this.cullT = (this.cullT || 0) + 1;
+    for (const c of this.cullers || []) if (c.dirty || this.cullT % 2 === 0) { c.update(cam, fogFar); c.dirty = false; }
+    if (this.grassCuller && this.grass.visible && this.cullT % 3 === 0) this.grassCuller.update(cam, fogFar);
+  }
   // ---------- 낮밤 갱신 (phase 0~1)
   updateSky(phase, playerPos, dt) {
     this.time.u.value += dt;

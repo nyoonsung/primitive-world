@@ -169,7 +169,7 @@ function setupWorld() {
   builds = new Builds(G); G.builds = builds;
   if (quality.low) world.grass.visible = false;
   if (G.tex.sky) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(G.tex.sky).texture; pm.dispose(); }
-  setupPost();
+  // 후처리(블룸) 패스는 비용 대비 효과가 작아 끔 — 직접 렌더
 }
 // ---------- 후처리: 블룸 + 색보정 + 비네트
 let composer = null, gradePass = null;
@@ -192,10 +192,34 @@ function setupPost() {
   composer.addPass(gradePass);
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
 }
+// 동적 해상도: 프레임이 밀리면 렌더 해상도를 낮추고, 여유가 생기면 되돌린다 (대형 게임의 Dynamic Resolution)
+const DR = { ema: 1 / 60, scale: 1, t: 0, last: performance.now() };
+function prCap() { return Math.min(devicePixelRatio, quality.low ? 1 : 1.5); }
+function dynRes() {
+  if (navigator.webdriver) return; // 자동 테스트(소프트웨어 렌더링)에서는 끔
+  const now = performance.now(), ft = Math.min(0.2, (now - DR.last) / 1000); DR.last = now;
+  DR.ema += (ft - DR.ema) * 0.08; DR.t += ft;
+  if (DR.t < 1.0) return; DR.t = 0;
+  let s = DR.scale;
+  if (DR.ema > 1 / 42) s = Math.max(0.65, s - 0.1); else if (DR.ema < 1 / 56) s = Math.min(1, s + 0.05);
+  if (s !== DR.scale) { DR.scale = s; const pr = Math.max(0.5, prCap() * s); renderer.setPixelRatio(pr); }
+}
+// 동물: 안개 너머는 숨기고, 가까운 것만 그림자
+function cullActors() {
+  const far = (scene.fog ? scene.fog.far : 300) + 12, cp = camera.position;
+  for (const e of G.enemies) {
+    const d = Math.hypot(e.pos.x - cp.x, e.pos.z - cp.z);
+    const vis = d < far + (e.c.size || 1) * 2;
+    if (e.root.visible !== vis && !e.dead) e.root.visible = vis;
+    const sh = d < 40;
+    if (e._sh !== sh) { e._sh = sh; e.root.traverse(o => { if (o.isMesh) o.castShadow = sh; }); }
+  }
+}
 function renderFrame() {
+  if (world) { world.cull(camera); cullActors(); }
+  dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
-  if (composer && !quality.low) { gradePass.uniforms.night.value = G.night || 0; G.bloom.strength = 0.35 + (G.night || 0) * 0.35; composer.render(); }
-  else renderer.render(scene, camera);
+  renderer.render(scene, camera);
 }
 
 // ---------- 새 게임 / 이어하기
@@ -1265,7 +1289,7 @@ function openPause() {
   $('pTitle').onclick = () => { writeSave(); closeModal(); toTitle(); };
 }
 function applyQuality() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, quality.low ? 1 : 1.5));
+  DR.scale = 1; renderer.setPixelRatio(prCap()); 
   world.sun.castShadow = !quality.low; world.grass.visible = !quality.low;
 }
 function showResults(win) {
@@ -1570,7 +1594,7 @@ function frame(now) {
   } else if (G.modal && player) {
     // 일시정지 중에도 화면은 그린다
   }
-  renderer.render(scene, camera);
+  renderFrame();
 }
 
 // 디버그·테스트용 진입점
@@ -1586,7 +1610,7 @@ function dbgPlace(kind, a) {
   else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
   checkBed(); return 'ok';
 }
-G.dbg = { refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
+G.dbg = { renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
 (async () => {
