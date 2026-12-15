@@ -89,7 +89,7 @@ export class Builds {
     this.g = g; this.scene = g.scene; this.world = g.world;
     this.group = new THREE.Group(); this.scene.add(this.group);
     this.pieces = new Map(); this.byCell = new Map(); this.byEdge = new Map();
-    this.places = []; this.baseCache = new Map();
+    this.places = []; this.baseCache = new Map(); this.baseOv = new Map();
     const pt = plankTex(), st = stoneTex();
     const pk = canvasTex((x, w, h) => { for (let i = 0; i < 8; i++) { x.fillStyle = `hsl(${30 + Math.random() * 6},${45 + Math.random() * 8}%,${48 + Math.random() * 8}%)`; x.fillRect(0, i * h / 8, w, h / 8); x.fillStyle = 'rgba(70,40,15,.55)'; x.fillRect(0, i * h / 8, w, 2); for (let k = 0; k < 6; k++) { x.strokeStyle = 'rgba(90,50,20,.18)'; x.beginPath(); const yy = i * h / 8 + Math.random() * h / 8; x.moveTo(0, yy); x.lineTo(w, yy + (Math.random() - 0.5) * 6); x.stroke(); } x.fillStyle = 'rgba(40,25,10,.6)'; x.fillRect((i % 2 ? 0.3 : 0.7) * w, i * h / 8, 2, h / 8); } });
     const bk = canvasTex((x, w, h) => { x.fillStyle = '#d8c8b0'; x.fillRect(0, 0, w, h); const rows = 10, rh = h / rows; for (let r = 0; r < rows; r++) { for (let c = -1; c < 5; c++) { const bw = w / 4, ox = (r % 2) * bw / 2; x.fillStyle = `hsl(${8 + Math.random() * 8},${45 + Math.random() * 15}%,${34 + Math.random() * 10}%)`; x.fillRect(c * bw + ox + 2, r * rh + 2, bw - 4, rh - 4); } } });
@@ -125,16 +125,64 @@ export class Builds {
     this.ray = new THREE.Raycaster();
     this.time = 0;
   }
-  cellBase(cx, cz) {
+  // 지형만 본 칸의 기준 높이 (가장 높은 지점에 맞춤)
+  naturalBase(cx, cz) {
     const k = cx * 10007 + cz;
     if (this.baseCache.has(k)) return this.baseCache.get(k);
     const x = cx * S, z = cz * S;
-    let m = -1e9; for (const [a, b] of [[0, 0], [S, 0], [0, S], [S, S], [S / 2, S / 2]]) m = Math.max(m, H(x + a, z + b));
+    let m = -1e9; for (const [a, b] of [[0, 0], [S, 0], [0, S], [S, S], [S / 2, 0], [0, S / 2], [S, S / 2], [S / 2, S], [S / 2, S / 2]]) m = Math.max(m, H(x + a, z + b));
     const v = Math.ceil((m + 0.08) * 10) / 10;
     this.baseCache.set(k, v); return v;
   }
+  // 실제 건축 기준 높이: 이미 지은 건물 옆이면 그 건물 높이에 맞춰 바닥이 이어지게 (경사에서는 기둥으로 받침)
+  cellBase(cx, cz) {
+    const k = cx * 10007 + cz;
+    if (this.baseOv.has(k)) return this.baseOv.get(k);
+    const nat = this.naturalBase(cx, cz);
+    let best = null;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      if (!i && !j) continue;
+      const v = this.baseOv.get((cx + i) * 10007 + cz + j);
+      if (v === undefined) continue;
+      if (nat - v <= 0.6 && v - nat <= 4.5 && (best === null || Math.abs(v - nat) < Math.abs(best - nat))) best = v;
+    }
+    return best ?? nat;
+  }
+  relevel(sx, sz, oldV, newV) {
+    const set = new Set(), q = [[sx, sz]], key = (a, b) => a * 10007 + b;
+    set.add(key(sx, sz));
+    while (q.length) {
+      const [cx, cz] = q.pop();
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const k = key(cx + i, cz + j);
+        if (!set.has(k) && this.baseOv.get(k) === oldV) { set.add(k); q.push([cx + i, cz + j]); }
+      }
+    }
+    for (const k of set) this.baseOv.set(k, newV);
+    const inSet = (cx, cz) => set.has(key(cx, cz));
+    const hit = [...this.pieces.values()].filter(p => p.ekey ? this.edgeCells(p.e, p.cx, p.cz).some(c => inSet(c[0], c[1])) : inSet(p.cx, p.cz));
+    const d = newV - oldV;
+    this.releveling = true;
+    for (const p of hit) { this.removePiece(p, true); this.addPiece(this.spec(p.kind, { e: p.e, cx: p.cx, cz: p.cz, L: p.L, mat: p.mat, dir: p.dir }), p.hp); }
+    this.releveling = false;
+    for (const pl of this.places) if (inSet(Math.floor(pl.x / S), Math.floor(pl.z / S)) && pl.y > oldV - 0.5) { pl.y += d; pl.mesh.position.y += d; }
+    const P = this.g.player?.pos;
+    if (P && inSet(Math.floor(P.x / S), Math.floor(P.z / S)) && P.y > oldV - 0.5) P.y += d;
+  }
+  claimBase(cx, cz, v) {
+    const k = cx * 10007 + cz;
+    if (this.baseOv.has(k)) return;
+    const nat = this.naturalBase(cx, cz);
+    if (nat - v <= 0.6 && v - nat <= 4.5) this.baseOv.set(k, v);
+  }
   edgeCells(e, cx, cz) { return e === 'h' ? [[cx, cz - 1], [cx, cz]] : [[cx - 1, cz], [cx, cz]]; }
-  edgeBase(e, cx, cz) { const [a, b] = this.edgeCells(e, cx, cz); return Math.max(this.cellBase(...a), this.cellBase(...b)); }
+  edgeBase(e, cx, cz) {
+    const [a, b] = this.edgeCells(e, cx, cz);
+    const oa = this.baseOv.get(a[0] * 10007 + a[1]), ob = this.baseOv.get(b[0] * 10007 + b[1]);
+    // 벽은 이미 지은 쪽(건물) 높이를 따른다. 바깥 칸의 지형 때문에 벽이 들쭉날쭉하지 않게
+    if (oa !== undefined || ob !== undefined) return Math.max(oa ?? -1e9, ob ?? -1e9);
+    return Math.max(this.cellBase(...a), this.cellBase(...b));
+  }
   edgeSeg(e, cx, cz) { return e === 'h' ? [cx * S, cz * S, cx * S + S, cz * S] : [cx * S, cz * S, cx * S, cz * S + S]; }
   edgeGroundMin(e, cx, cz) { const [x1, z1, x2, z2] = this.edgeSeg(e, cx, cz); let m = 1e9; for (let i = 0; i <= 4; i++) m = Math.min(m, H(x1 + (x2 - x1) * i / 4, z1 + (z2 - z1) * i / 4)); return m; }
   playerLevel(x, z, y) { const b = this.cellBase(Math.floor(x / S), Math.floor(z / S)); return Math.max(0, Math.floor((y - b + 1.0) / S)); }
@@ -151,7 +199,7 @@ export class Builds {
     } else {
       const base = this.cellBase(o.cx, o.cz);
       sp.y = base + S * o.L;
-      sp.key = `c:${o.cx}:${o.cz}:${o.L}`; sp.ckey = `${o.cx}:${o.cz}`;
+      sp.key = `${kind === 'ramp' ? 'r' : 'c'}:${o.cx}:${o.cz}:${o.L}`; sp.ckey = `${o.cx}:${o.cz}`; // 경사로는 바닥 위에도 놓을 수 있다 (실내 계단)
       if (kind === 'floor') sp.ground = Math.min(H(o.cx * S, o.cz * S), H(o.cx * S + S, o.cz * S), H(o.cx * S, o.cz * S + S), H(o.cx * S + S, o.cz * S + S));
     }
     return sp;
@@ -187,6 +235,17 @@ export class Builds {
       g.position.set(sp.cx * S + S / 2, sp.y + S / 2, sp.cz * S + S / 2);
       g.rotation.y = sp.dir * Math.PI / 2;
       const m = add(S, 0.25, S * Math.SQRT2, 0, 0, 0); m.rotation.x = -Math.PI / 4;
+      // 경사로 아래가 비면 기둥으로 받친다
+      if (sp.L === 0) {
+        const pg = new THREE.Group(); pg.rotation.y = -g.rotation.y; pg.position.y = -S / 2; g.add(pg);
+        for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const wx = sp.cx * S + S / 2 + a * (S / 2 - 0.25), wz = sp.cz * S + S / 2 + b * (S / 2 - 0.25);
+          const top = (this.rampH(sp, wx, wz) ?? sp.y) - 0.15, gr = H(wx, wz);
+          if (top - gr < 0.25) continue;
+          const p = new THREE.Mesh(this.geo.post, this.mats.log); p.scale.set(1, top - gr + 0.3, 1);
+          p.position.set(a * (S / 2 - 0.25), (top + gr - 0.3) / 2 - sp.y, b * (S / 2 - 0.25)); p.castShadow = true; pg.add(p);
+        }
+      }
     }
     sp.mesh = g; sp.matRef = mat;
     return g;
@@ -195,6 +254,17 @@ export class Builds {
   pay(cost) { for (const k in cost) this.g.inv[k] -= cost[k]; }
   addPiece(sp, hp) {
     sp.maxHp = MAXHP[sp.mat]; sp.hp = hp ?? sp.maxHp;
+    const myB = sp.ekey ? sp.yt - S * sp.L - S : sp.y - S * sp.L;
+    const myCells = sp.ekey ? this.edgeCells(sp.e, sp.cx, sp.cz) : [[sp.cx, sp.cz]];
+    if (!this.releveling) for (const [cx, cz] of myCells) {
+      if (this.baseOv.has(cx * 10007 + cz)) continue;
+      // 오르막 쪽으로 넓히면 기존 건물 전체를 새 높이로 들어올려 바닥을 하나로 잇는다 (계단식 틈 방지)
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const v = this.baseOv.get((cx + i) * 10007 + cz + j);
+        if (v !== undefined && myB - v > 0.05 && myB - v <= 1.65) this.relevel(cx + i, cz + j, v, myB);
+      }
+    }
+    for (const [cx, cz] of myCells) this.claimBase(cx, cz, myB);
     this.buildMesh(sp); this.group.add(sp.mesh);
     this.pieces.set(sp.key, sp);
     if (sp.ekey) { if (!this.byEdge.has(sp.ekey)) this.byEdge.set(sp.ekey, []); this.byEdge.get(sp.ekey).push(sp); }
@@ -202,11 +272,16 @@ export class Builds {
     this.tint(sp);
     return sp;
   }
-  removePiece(sp) {
+  removePiece(sp, keepPlaces) {
     this.pieces.delete(sp.key); this.group.remove(sp.mesh);
     sp.mesh.traverse(o => { if (o.isMesh && o.material !== this.mats.log) o.material.dispose?.(); });
     const arr = sp.ekey ? this.byEdge.get(sp.ekey) : this.byCell.get(sp.ckey);
     if (arr) { const i = arr.indexOf(sp); if (i >= 0) arr.splice(i, 1); }
+    // 받치던 바닥이 사라지면 위의 설치물은 아래로 떨어진다
+    if (!keepPlaces && sp.kind !== 'wall' && sp.kind !== 'door') for (const pl of this.places) {
+      if (Math.floor(pl.x / S) !== sp.cx || Math.floor(pl.z / S) !== sp.cz || Math.abs(pl.y - sp.y) > 0.4) continue;
+      pl.y = this.groundAt(pl.x, pl.z, pl.y - 0.2); pl.mesh.position.y = pl.y; if (pl.light) pl.light.position?.setY?.(pl.y + 1);
+    }
   }
   tint(sp) {
     const k = sp.hp / sp.maxHp;
@@ -278,17 +353,32 @@ export class Builds {
     for (const pl of this.places) if (pl.kind === 'bench' || pl.kind === 'bed') { /* 평평한 위치는 생략 */ }
     return h;
   }
-  hasRoof(x, z, y) {
-    const cx = Math.floor(x / S), cz = Math.floor(z / S);
+  hasRoof(x, z, y) { return this.cellRoofed(Math.floor(x / S), Math.floor(z / S), y); }
+  cellRoofed(cx, cz, y) {
     const arr = this.byCell.get(`${cx}:${cz}`); if (!arr) return false;
-    return arr.some(sp => sp.kind === 'floor' && sp.y > y + 1.6 && sp.y < y + 7);
+    return arr.some(sp => sp.kind === 'floor' ? sp.y > y + 1.6 && sp.y < y + 7 : sp.y + S > y + 1.6 && sp.y < y + 7);
   }
-  isSheltered(x, z, y) {
-    const cx = Math.floor(x / S), cz = Math.floor(z / S), L = this.playerLevel(x, z, y + 0.3);
-    if (!this.hasRoof(x, z, y)) return false;
-    const has = (e, a, b) => (this.byEdge.get(`${e}:${a}:${b}`) || []).some(sp => sp.L === L);
-    return has('h', cx, cz) && has('h', cx, cz + 1) && has('v', cx, cz) && has('v', cx + 1, cz);
+  edgeClosed(e, cx, cz, y) {
+    return (this.byEdge.get(`${e}:${cx}:${cz}`) || []).some(sp => sp.yb <= y + 0.7 && sp.yt >= y + 2.0);
   }
+  // 집 안인가: 같은 높이에서 벽·문을 넘지 않고 갈 수 있는 칸들을 모두 훑어, 전부 지붕이 있고 밖으로 새지 않아야 한다
+  shelterInfo(x, z, y) {
+    const c0 = [Math.floor(x / S), Math.floor(z / S)];
+    const seen = new Set([c0.join(':')]), q = [c0];
+    while (q.length) {
+      const [cx, cz] = q.shift();
+      if (!this.cellRoofed(cx, cz, y)) return { ok: false, why: 'roof' };
+      const nb = [['h', cx, cz, cx, cz - 1], ['h', cx, cz + 1, cx, cz + 1], ['v', cx, cz, cx - 1, cz], ['v', cx + 1, cz, cx + 1, cz]];
+      for (const [e, ex, ez, nx, nz] of nb) {
+        if (this.edgeClosed(e, ex, ez, y)) continue;
+        const k = nx + ':' + nz; if (seen.has(k)) continue;
+        seen.add(k); q.push([nx, nz]);
+        if (seen.size > 30) return { ok: false, why: 'open' };
+      }
+    }
+    return { ok: true, cells: seen.size };
+  }
+  isSheltered(x, z, y) { return this.shelterInfo(x, z, y).ok; }
 
   // ---------- 조준 지점 계산
   aimHit(cam, maxD = 18) {
@@ -460,11 +550,13 @@ export class Builds {
   }
   serialize() {
     return {
+      bases: [...this.baseOv.entries()],
       pieces: [...this.pieces.values()].map(p => ({ kind: p.kind, mat: p.mat, e: p.e, cx: p.cx, cz: p.cz, L: p.L, dir: p.dir, hp: p.hp })),
       places: this.places.filter(p => p.kind !== 'beacon' && p.kind !== 'canoe').map(p => ({ kind: p.kind, x: p.x, z: p.z, y: p.y, fuel: p.fuel, dur: p.dur, rot: p.mesh.rotation.y, store: p.store, grow: p.grow })),
     };
   }
   load(d) {
+    for (const [k, v] of d.bases || []) this.baseOv.set(k, v);
     for (const p of d.pieces || []) this.addPiece(this.spec(p.kind, p), p.hp);
     for (const p of d.places || []) this.addPlace(p.kind, p.x, p.z, p.y, p);
   }

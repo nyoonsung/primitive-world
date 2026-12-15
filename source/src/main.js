@@ -229,7 +229,7 @@ function startGame(charId, save) {
   G.respawnT = -1; G.sleepFade = 0; G.benchEver = false; G.questDone = -1;
   builds.addPlace('fire', 0, 0, H(0, 0), { fuel: 100 });
   if (save) loadSave(save);
-  player.pos.set(G.spawn.x, H(G.spawn.x, G.spawn.z), G.spawn.z);
+  player.pos.set(G.spawn.x, G.spawn.y ?? H(G.spawn.x, G.spawn.z), G.spawn.z);
   if (save && save.pos) player.pos.set(save.pos[0], save.pos[1], save.pos[2]);
   player.setWeapon(G.tools[G.weaponPref] ? G.weaponPref : 'fist'); if (G.armor) player.setArmor(G.armor);
   populate(true);
@@ -357,8 +357,8 @@ function killPlayer(by) {
 }
 function respawn() {
   const bed = builds.places.find(p => p.kind === 'bed');
-  const sp = bed ? { x: bed.x + 1.4, z: bed.z } : G.spawn;
-  player.pos.set(sp.x, builds.groundAt(sp.x, sp.z, (bed ? bed.y : H(sp.x, sp.z)) + 1), sp.z);
+  const sp = bed ? { x: bed.x, z: bed.z } : G.spawn;
+  player.pos.set(sp.x, bed ? bed.y + 0.6 : builds.groundAt(sp.x, sp.z, H(sp.x, sp.z) + 1), sp.z);
   player.vel.set(0, 0, 0); player.vy = 0;
   G.hp = G.maxHp * 0.6; G.hunger = Math.max(G.hunger, 45); G.warm = Math.max(G.warm, 70); G.st = G.maxSt;
   G.respawnT = -1; player.deadT = -1; G.invuln = 3;
@@ -628,10 +628,11 @@ function finishGather() {
   if (n.type === 'tree' && n.charges <= 0) { toast('나무가 쓰러졌다'); fx.burst(n.x, n.y + 3, n.z, 30, 'leaf'); }
 }
 function trySleep(bed) {
-  G.spawn = { x: bed.x + 1.4, z: bed.z };
+  G.spawn = { x: bed.x, z: bed.z, y: bed.y + 0.6 };
   const night = G.phase > 0.6 || G.phase < 0.02;
   if (!night) { toast('부활 지점을 정했다. 잠은 해가 진 뒤에.', 'good'); writeSave(); return; }
-  if (!builds.isSheltered(bed.x, bed.z, bed.y)) { toast('지붕과 네 벽(문 포함)이 있어야 안심하고 잘 수 있다', 'warn'); return; }
+  const sh = builds.shelterInfo(bed.x, bed.z, bed.y);
+  if (!sh.ok) { toast(sh.why === 'roof' ? '침대가 있는 방 어딘가에 지붕(위층 바닥)이 비어 있다' : '방이 밖으로 뚫려 있다 — 벽이나 문으로 사방을 막아야 잘 수 있다', 'warn'); return; }
   const near = G.enemies.some(e => !e.dead && !e.c.passive && e.aggro && Math.hypot(e.pos.x - bed.x, e.pos.z - bed.z) < 22);
   if (near) { toast('근처에 맹수가 있어 잠들 수 없다', 'warn'); return; }
   if (G.finale) { toast('봉화를 지켜야 한다!', 'warn'); return; }
@@ -917,7 +918,7 @@ function step(dt) {
       else if (kind === 'bed' && builds.places.some(p => p.kind === 'bed')) toast('침대는 하나만 놓을 수 있다', 'warn');
       else {
         if (PLACE[kind]?.kit) G.kits[kind]--; else builds.pay(cost);
-        if (t.place) { const pl = builds.addPlace(kind, t.x, t.z, t.y, { rot: camYaw + Math.PI }); G.stats.placed[kind] = (G.stats.placed[kind] || 0) + 1; if (kind === 'bench') G.benchEver = true; if (kind === 'furnace') G.flags.furnace = true; if (kind === 'anvil') G.flags.anvilBuilt = true; if (kind === 'bed') G.spawn = { x: t.x + 1.4, z: t.z }; if (PLACE[kind]?.kit && !(G.kits[kind] > 0) && G.buildSlot >= 9) G.buildSlot = 0; }
+        if (t.place) { const pl = builds.addPlace(kind, t.x, t.z, t.y, { rot: camYaw + Math.PI }); G.stats.placed[kind] = (G.stats.placed[kind] || 0) + 1; if (kind === 'bench') G.benchEver = true; if (kind === 'furnace') G.flags.furnace = true; if (kind === 'anvil') G.flags.anvilBuilt = true; if (kind === 'bed') G.spawn = { x: t.x, z: t.z, y: t.y + 0.6 }; if (PLACE[kind]?.kit && !(G.kits[kind] > 0) && G.buildSlot >= 9) G.buildSlot = 0; }
         else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
         sfx.chop(); fx.burst(t.x ?? t.mesh?.position.x ?? P.x, (t.y ?? t.yb ?? P.y) + 0.5, t.z ?? t.mesh?.position.z ?? P.z, 8, G.buildMat === 'stone' && !t.place ? 'stone' : 'wood');
         renderInv(); checkBed();

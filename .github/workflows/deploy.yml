@@ -1,0 +1,43 @@
+name: Deploy game
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build game.js from source
+        working-directory: source
+        run: |
+          npm install --no-audit --no-fund
+          npx esbuild src/main.js --bundle --format=iife --minify --outfile=../game.js
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r index.html game.js models tex _site/
+          touch _site/.nojekyll
+
+      - name: Publish to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./_site
+          publish_branch: gh-pages
+          force_orphan: true
