@@ -1527,6 +1527,7 @@ function updateCamera(dt) {
   camLook.copy(head).addScaledVector(right, side).addScaledVector(back, -10);
   camera.lookAt(camLook);
   camera.fov = lerp(camera.fov, aim > 0.5 ? 48 : 62, dt * 8); camera.updateProjectionMatrix();
+  const co = G.dbg && G.dbg.camOv; if (co) { camera.position.set(...co.p); camera.lookAt(...co.t); camera.fov = co.fov || 35; camera.updateProjectionMatrix(); }
 }
 
 // ---------- 타이틀
@@ -1641,7 +1642,7 @@ function dbgPlace(kind, a) {
   else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
   checkBed(); return 'ok';
 }
-G.dbg = { renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
+G.dbg = { setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
 (async () => {

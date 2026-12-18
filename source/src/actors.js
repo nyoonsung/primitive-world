@@ -1,5 +1,6 @@
 // 플레이어(셰이더 리그)와 야생동물 AI
 import * as THREE from 'three';
+import { buildGear, applyArmorLook, skinPatch } from './gear.js';
 import { H, clamp, lerp, angDiff, rand, pick, smooth } from './util.js';
 import { sfx } from './audio.js';
 import { EQUIP, OFFHANDS } from './items.js';
@@ -313,7 +314,9 @@ export class Player {
   initBones(src) {
     this.boneMode = true;
     const m = skelClone(src);
-    m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material); this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+    m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material);
+      const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh); }; o.material.customProgramCacheKey = () => 'rimskin';
+      this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
     const holder = new THREE.Group(); holder.add(m); this.tilt.add(holder); this.skin = holder;
     holder.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(m), sz = b.getSize(new THREE.Vector3());
@@ -335,6 +338,7 @@ export class Player {
     }
     this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._hq = new THREE.Quaternion();
     this.F = new THREE.Vector3(0, 0, 1); this.Rt = new THREE.Vector3(-1, 0, 0); this.Up = new THREE.Vector3(0, 1, 0);
+    try { this.gear = buildGear(this); applyArmorLook(this.gear, 'none'); } catch (e) { console.warn('gear', e); }
   }
   // R: 몸(holder) 공간의 회전 → 뼈의 로컬 회전으로 변환
   setBone(name, R) {
@@ -389,6 +393,7 @@ export class Player {
     this.shield.traverse(o => { if (o.isMesh) { if (!o.userData.c0) { o.material = o.material.clone(); o.userData.c0 = o.material.color.clone(); } o.material.color.copy(o.userData.c0); if (T) { o.material.color.lerp(new THREE.Color(T), 0.7); o.material.metalness = 0.5; } else o.material.metalness = 0; } });
   }
   setArmor(id) {
+    if (this.gear) { applyArmorLook(this.gear, id); return; }
     const tint = { hide_armor: 0xc89a70, fur_cloak: 0xe8e0d0, leather_armor: 0xa07050, bronze_armor: 0xe0a060, iron_armor: 0xb0b8c4 }[id];
     for (const m of this.mats) { if (!m.userData.c0) m.userData.c0 = m.color.clone(); m.color.copy(m.userData.c0); if (tint) m.color.multiply(new THREE.Color(tint).lerp(new THREE.Color(0xffffff), 0.35)); }
   }
@@ -408,6 +413,7 @@ export class Player {
     // 보폭 동기화: 실제 속도에 맞춰 다리를 돌려 발이 미끄러지지 않게
     const spd = Math.hypot(this.vel.x, this.vel.z);
     const amp = this.moveAmt * clamp(0.28 + spd * 0.075, 0, 0.82);
+    if (this.gear) { this.gear.U.time.value += dt; this.gear.U.speed.value += (spd - this.gear.U.speed.value) * Math.min(1, dt * 4); }
     const step = Math.max(0.35, 2 * 0.92 * Math.sin(Math.max(amp * 0.62, 0.15)) + spd * 0.06);
     this.walkPh += dt * (spd > 0.15 ? spd / (2 * step) * Math.PI * 2 : 0);
     const s = Math.sin(this.walkPh);
