@@ -483,15 +483,44 @@ export class Player {
     if (this.hurtT >= 0) { const k = Math.sin(this.hurtT / 0.3 * Math.PI); P0.spine -= 0.4 * k; P0.head -= 0.35 * k; P0.bendR += 0.7 * k; P0.bendL += 0.9 * k; P0.armL += 0.6 * k; P0.twist += 0.25 * k; }
     if (this.dodgeT >= 0) Object.assign(P0, { armR: 0.9, armL: 0.9, bendR: 1.5, bendL: 1.5, legR: 1.5, legL: 1.4, kneeR: 2.3, kneeL: 2.3, spine: 0.55, head: 0.45, twist: 0 });
     if (this.deadT >= 0) Object.assign(P0, { armR: 0.3, armL: 0.45, bendR: 0.25, bendL: 0.15, lower: 1.05, lowerL: 1.1, legR: 0.12, legL: -0.08, kneeR: 0.25, kneeL: 0.35, spine: -0.1, twist: 0.15, head: -0.3 });
-    this.tilt.rotation.set(bodyTilt + Math.min(0.16, spd * 0.02), 0, 0);
-    this.tilt.position.set(0, 0.9 - (this.boneMode ? (0.03 + Math.abs(Math.cos(this.walkPh)) * -0.05) * (amp / 0.6) + Math.min(kneeR, kneeL) * 0.04 + this.crouch : -Math.abs(s) * 0.06 * this.moveAmt), lunge);
+    // 가만히 있을 때: 숨쉬기, 체중 이동, 살짝 둘러보기
+    const tNow = performance.now() / 1000, idle = 1 - Math.min(1, this.moveAmt * 2);
+    if (this.deadT < 0 && this.dodgeT < 0) {
+      P0.spine += Math.sin(tNow * 1.7) * 0.025 * idle; P0.armL += Math.sin(tNow * 1.7 + 0.4) * 0.02 * idle; P0.armR += Math.sin(tNow * 1.7 + 0.8) * 0.02 * idle;
+      P0.hipRoll += Math.sin(tNow * 0.45) * 0.035 * idle; P0.head += Math.sin(tNow * 0.31) * 0.03 * idle; P0.twist += Math.sin(tNow * 0.23) * 0.05 * idle;
+    }
+    // 착지: 공중에 있던 시간만큼 무릎을 굽혀 충격을 받는다
+    if (!this.onGround) this.airT = (this.airT || 0) + dt; else if (this.airT > 0.15) { this.landK = Math.min(1, this.airT * 1.4); this.airT = 0; } else this.airT = 0;
+    this.landK = Math.max(0, (this.landK || 0) - dt * 3.2);
+    if (this.landK > 0) { const k = Math.sin(this.landK * Math.PI * 0.5); P0.kneeR += 0.7 * k; P0.kneeL += 0.7 * k; P0.legR += 0.35 * k; P0.legL += 0.35 * k; P0.spine += 0.25 * k; this.crouch += 0.12 * k; }
+    // 관성 보간(inertialization, 대형 게임의 동작 전환 기법): 걷기 주기 같은 연속 동작은 그대로 두고,
+    // 상황이 바뀌며 자세가 '뚝' 바뀌는 순간의 차이만 흡수했다가 짧게 풀어 준다
+    const rate = this.deadT >= 0 ? 5 : this.dodgeT >= 0 ? 22 : this.atkT >= 0 ? 20 : 11;
+    const decay = Math.exp(-dt * rate), thr = 0.15 + 8 * dt;
+    if (!this.prevT) { this.prevT = Object.assign({}, P0); this.off = {}; this.sp = {}; }
+    for (const k in P0) {
+      const jump = P0[k] - (this.prevT[k] ?? P0[k]);
+      if (Math.abs(jump) > thr) this.off[k] = (this.off[k] || 0) - jump;
+      this.off[k] = (this.off[k] || 0) * decay;
+      this.sp[k] = P0[k] + this.off[k]; this.prevT[k] = P0[k];
+    }
+    this.pose = this.sp;
+    // 도는 쪽으로 몸이 기운다
+    const dyaw = angDiff(this.lastYaw ?? this.yaw, this.yaw); this.lastYaw = this.yaw;
+    this.turnLean = (this.turnLean || 0) + (clamp(-dyaw / Math.max(dt, 1e-3) * 0.035 * Math.min(1, spd / 4), -0.22, 0.22) - (this.turnLean || 0)) * (1 - Math.exp(-dt * 7));
+    const tRx = bodyTilt + Math.min(0.16, spd * 0.02), tPy = 0.9 - (this.boneMode ? (0.03 + Math.abs(Math.cos(this.walkPh)) * -0.05) * (amp / 0.6) + Math.min(kneeR, kneeL) * 0.04 + this.crouch : -Math.abs(s) * 0.06 * this.moveAmt);
+    if (!this.tS) this.tS = { rx: tRx, py: tPy, pz: lunge, orx: 0, opy: 0, opz: 0 };
+    const tdec = Math.exp(-dt * (this.atkT >= 0 ? 20 : 11)), T = this.tS;
+    for (const [k, v, o, th] of [['rx', tRx, 'orx', 0.06], ['py', tPy, 'opy', 0.04], ['pz', lunge, 'opz', 0.05]]) { const j = v - T[k]; if (Math.abs(j) > th + 2 * dt) T[o] -= j; T[o] *= tdec; T[k] = v; }
+    this.tilt.rotation.set(T.rx + T.orx, 0, this.turnLean);
+    this.tilt.position.set(0, T.py + T.opy, T.pz + T.opz);
     if (this.dodgeT >= 0) {
       const t = this.dodgeT / 0.42;
       this.tilt.rotation.x = t * Math.PI * 2; this.tilt.position.y = 0.55 + Math.abs(Math.cos(t * Math.PI)) * 0.35;
       U.set(1.8, 1.8, 1.2, 1.2); armR = 1.8; armL = 1.8;
     }
     if (this.hurtT >= 0) { this.tilt.rotation.x -= Math.sin(this.hurtT / 0.3 * Math.PI) * 0.25; }
-    if (this.deadT >= 0) { const k = Math.min(1, this.deadT / 0.7); this.tilt.rotation.x = -k * Math.PI / 2; this.tilt.position.y = lerp(0.9, 0.25, k); }
+    if (this.deadT >= 0) { const k0 = Math.min(1, this.deadT / 0.9), k = k0 < 0.35 ? k0 * k0 * 2.2 : 1 - Math.pow(1 - k0, 3) * 0.73; this.tilt.rotation.x = -Math.min(1, k) * Math.PI / 2; this.tilt.position.y = lerp(0.9, 0.25, Math.min(1, k)); }
     // 오른손 무기
     let hp;
     if (this.boneMode) { this.root.updateMatrixWorld(true); this.poseBones(this.pose); this.rig.updateMatrixWorld(true); hp = this.rig.worldToLocal(this.bones.RightHand.getWorldPosition(new THREE.Vector3())); hp.x += 0.02; }
@@ -910,19 +939,27 @@ export class Enemy {
     if (c.water) y = Math.max(y, -0.35);
     if (c.fly) y += this.alt;
     this.pos.y = y;
-    this.root.position.set(this.pos.x, y + (this.jump || 0), this.pos.z);
-    this.root.rotation.y = this.yaw;
-    const mv = this.moving / (c.run || 1);
+    // 부드러운 표시값: 높이·방향·속도를 매끄럽게 따라가게 (판정은 그대로, 보이는 것만 보간)
+    if (this.sy === undefined) { this.sy = y; this.dyaw = this.yaw; this.mvS = 0; this.pitchS = 0; this.rollS = 0; this.turnS = 0; this.hitK = 0; this.lastFlash = 0; }
+    const ex = (r) => 1 - Math.exp(-dt * r);
+    this.sy = Math.abs(y - this.sy) > 3 ? y : this.sy + (y - this.sy) * ex(c.fly ? 6 : 16);
+    this.mvS += ((this.dead ? 0 : this.moving) - this.mvS) * ex(7);
+    const dyw = angDiff(this.dyaw, this.yaw), fast = this.state === 'windup' || this.state === 'dash' || this.state === 'leap';
+    const turnStep = dyw * ex(fast ? 20 : 10); this.dyaw += turnStep;
+    this.turnS += (turnStep / Math.max(dt, 1e-3) - this.turnS) * ex(6);
+    this.root.position.set(this.pos.x, this.sy + (this.jump || 0), this.pos.z);
+    this.root.rotation.y = this.dyaw;
+    const mv = this.mvS / (c.run || 1);
     const b = this.body;
     if (this.mixer) {
-      this.playAct(this.dead ? 'death' : (this.state === 'windup' || this.state === 'dash' || this.state === 'leap' || this.lunge > 0.2) ? 'attack' : this.flash > 0.1 ? 'hurt' : this.moving > c.walk * 1.3 ? 'run' : this.moving > 0.1 ? 'walk' : 'idle');
-      if (this.curAct) this.curAct.timeScale = this.moving > 0.1 ? clamp(this.moving / (this.moving > c.walk * 1.3 ? c.run : c.walk), 0.6, 1.6) : 1;
+      this.playAct(this.dead ? 'death' : (this.state === 'windup' || this.state === 'dash' || this.state === 'leap' || this.lunge > 0.2) ? 'attack' : this.flash > 0.1 ? 'hurt' : this.mvS > c.walk * 1.3 ? 'run' : this.mvS > 0.1 ? 'walk' : 'idle');
+      if (this.curAct) this.curAct.timeScale = this.mvS > 0.1 ? clamp(this.mvS / (this.mvS > c.walk * 1.3 ? c.run : c.walk), 0.6, 1.6) : 1;
       this.mixer.update(dt);
     }
-    let bob = this.mixer ? 0 : Math.abs(Math.sin(this.ph * 3.2)) * c.bob * Math.min(1, this.moving / 2) * (c.size);
+    let bob = this.mixer ? 0 : Math.abs(Math.sin(this.ph * 3.2)) * c.bob * Math.min(1, this.mvS / 2) * (c.size);
     if (this.legU) {
       const stride = { rabbit: 0.55, deer: 1.9, boar: 1.1, ashboar: 1.2, wolf: 1.5, snowwolf: 1.6, saber: 2.3, bear: 1.5, croc: 2.2, eagle: 1 }[this.type] || 1.4;
-      const sp = this.dead ? 0 : this.moving;
+      const sp = this.dead ? 0 : this.mvS;
       const fly = c.fly && this.state !== 'landed';
       this.legPh += dt * (fly ? (this.state === 'dive' ? 2 : 6.5) : sp / stride * Math.PI * 2);
       const want = this.dead ? 0 : fly ? (this.state === 'dive' ? 0.15 : 0.5) : sp > 0.1 ? Math.min(this.type === 'croc' ? 1 : 0.62, 0.22 + sp / (c.run || 6) * 0.45) : 0;
@@ -930,9 +967,19 @@ export class Enemy {
       this.legU.uLeg.value.set(this.legPh, this.legAmp, 0, 0);
       bob = Math.abs(Math.sin(this.legPh)) * c.bob * 0.35 * Math.min(1, sp / 3) * c.size;
     }
-    b.position.set(0, bob, 0); b.rotation.set(this.legU ? Math.sin(this.legPh * 2) * 0.025 * mv : Math.sin(this.ph * 6.4) * 0.05 * mv, 0, 0); b.scale.set(1, 1, 1);
+    // 경사를 따라 몸을 기울이고, 도는 쪽으로 살짝 눕고, 맞으면 움찔, 가만히 있으면 숨쉬기
+    let pitch = 0;
+    if (!c.fly && !c.water) { const L = Math.max(0.5, (this.r || 0.6) * 1.1), sx = Math.sin(this.dyaw), sz = Math.cos(this.dyaw);
+      const hf = H(this.pos.x + sx * L, this.pos.z + sz * L), hb = H(this.pos.x - sx * L, this.pos.z - sz * L); pitch = clamp(-Math.atan2(hf - hb, 2 * L), -0.4, 0.4); }
+    this.pitchS += (pitch - this.pitchS) * ex(8);
+    this.rollS += (clamp(-this.turnS * 0.05 * Math.min(1, this.mvS / 3), -0.2, 0.2) - this.rollS) * ex(8);
+    if (this.flash > this.lastFlash + 0.01) this.hitK = 1; this.lastFlash = this.flash; this.hitK = Math.max(0, this.hitK - dt * 5);
+    const breath = this.dead ? 0 : Math.sin(this.ph * 1.7) * 0.014 * (1 - Math.min(1, this.mvS / 1.5));
+    b.position.set(0, bob, -this.hitK * 0.14 * c.size);
+    b.rotation.set((this.legU ? Math.sin(this.legPh * 2) * 0.025 * mv : Math.sin(this.ph * 6.4) * 0.05 * mv) + this.pitchS - this.hitK * 0.18, 0, this.rollS);
+    b.scale.set(1, 1 + breath, 1 + breath * 0.5);
     if (this.lunge > 0) { b.position.z += this.lunge * c.size * 0.4; this.lunge = Math.max(0, this.lunge - dt * 2); }
-    if (this.state === 'windup' && !c.fly) { const s = 1 - 0.07; b.scale.set(1.03, s, 1.03); b.position.x = Math.sin(this.ph * 50) * 0.04; if (this.type === 'bear' && this.atk === 'slam') { b.rotation.x = -0.3; b.position.y = 0.3; } }
+    if (this.state === 'windup' && !c.fly) { const s = 1 - 0.07; b.scale.set(1.03, s, 1.03); b.position.x = Math.sin(this.ph * 22) * 0.025; b.rotation.x -= 0.08; if (this.type === 'bear' && this.atk === 'slam') { b.rotation.x = -0.3; b.position.y = 0.3; } }
     if (this.state === 'recover' && this.vulnerable > 0) { b.rotation.z = Math.sin(this.ph * 8) * 0.08; }
     if (c.fly) {
       const diving = this.state === 'dive' || this.state === 'windup';
@@ -943,7 +990,7 @@ export class Enemy {
       b.scale.set(this.legU ? 1 : flap, 1, 1);
     }
     if (this.dead) {
-      const k = Math.min(1, this.deadT / 0.6);
+      const k0 = Math.min(1, this.deadT / 0.75), k = 1 - Math.pow(1 - k0, 3) + Math.sin(k0 * Math.PI) * 0.04;
       if (!this.acts?.death) b.rotation.z = k * Math.PI / 2 * (this.id % 2 ? 1 : -1);
       b.position.y = -Math.max(0, this.deadT - 2.5) * 0.6 + (c.fly ? -this.alt : 0) + k * this.r * 0.4;
     }
