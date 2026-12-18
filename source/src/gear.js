@@ -55,6 +55,20 @@ function featherTex() {
   return tex(c);
 }
 
+// 머리카락: 가늘고 긴 가닥, 어두운 갈색에 윤기 나는 밝은 가닥, 끝은 투명하게 갈라짐
+function hairTex() {
+  const [c, g] = cnv(128, 512); sd = 909;
+  const base = g.createLinearGradient(0, 0, 0, 512);
+  base.addColorStop(0, hsl(25, 30, 9)); base.addColorStop(0.55, hsl(25, 30, 12)); base.addColorStop(0.7, hsl(25, 30, 13, 0));
+  g.fillStyle = base; g.fillRect(0, 0, 128, 512);
+  for (let i = 0; i < 900; i++) {
+    const x = R() * 128, y = R() * 120, len = 250 + R() * 260, l = 8 + R() * 16 + (R() < 0.12 ? 18 : 0);
+    g.strokeStyle = hsl(24 + R() * 8, 30, l, 0.9); g.lineWidth = 0.9 + R() * 1.3;
+    g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + (R() - 0.5) * 20, y + len * 0.3, x + (R() - 0.5) * 30, y + len * 0.7, x + (R() - 0.5) * 36, Math.min(511, y + len)); g.stroke();
+  }
+  return tex(c);
+}
+
 // 해를 등지고 볼 때 천·털이 빛을 머금는 역광 효과
 const backlight = (sh, k) => {
   sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', `#ifdef USE_FOG
@@ -176,6 +190,52 @@ export function buildGear(pl) {
       attach(grp, 'Hips'); G.parts.belt = grp;
     }
   }
+  // ---- 머리카락 (남자): 모델의 각진 머리 모양을 덮는 긴 야생 머리
+  if (!female) {
+    const hp = [];
+    for (let i = 0; i < pts.length; i += 3) { const dx = pts[i] - head.x, dz = pts[i + 2] - head.z; if (pts[i + 1] > head.y + (top.y - head.y) * 0.15 && dx * dx + dz * dz < (0.16 * M) ** 2) hp.push(pts[i], pts[i + 1], pts[i + 2]); }
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, y1 = -1e9;
+    for (let i = 0; i < hp.length; i += 3) { x0 = Math.min(x0, hp[i]); x1 = Math.max(x1, hp[i]); z0 = Math.min(z0, hp[i + 2]); z1 = Math.max(z1, hp[i + 2]); y1 = Math.max(y1, hp[i + 1]); }
+    const yc = head.y + (top.y - head.y) * 0.42, cx = (x0 + x1) / 2, czh = (z0 + z1) / 2;
+    const rx = (x1 - x0) / 2 * 1.08, rz = (z1 - z0) / 2 * 1.08, ry = (y1 - yc) * 1.08;
+    const hm = new THREE.MeshStandardMaterial({ map: hairTex(), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.55 });
+    hm.onBeforeCompile = (sh) => backlight(sh, '1.4'); hm.customProgramCacheKey = () => 'hair';
+    const pos = [], uv = [], nor = [];
+    const card = (root, dir, n, L, w) => {
+      const side = new V().crossVectors(dir, n).normalize();
+      const q = [root.clone().addScaledVector(side, -w / 2), root.clone().addScaledVector(side, w / 2), root.clone().addScaledVector(side, w / 2).addScaledVector(dir, L), root.clone().addScaledVector(side, -w / 2).addScaledVector(dir, L)];
+      for (const [k, u, vv] of [[0, 0, 1], [1, 1, 1], [2, 1, 0], [0, 0, 1], [2, 1, 0], [3, 0, 0]]) { pos.push(q[k].x, q[k].y, q[k].z); uv.push(u, vv); nor.push(n.x, n.y, n.z); }
+    };
+    sd = 4321;
+    for (let ring = 0; ring < 6; ring++) {
+      const phi = (0.05 + ring * 0.16) * Math.PI / 2 + 0.05; // 0 = 귀 높이, 위로 갈수록 정수리
+      const n = Math.round(22 - ring * 2.6);
+      for (let k = 0; k < n; k++) {
+        const th = (k / n) * Math.PI * 2 + ring * 0.37;
+        const fx = Math.sin(th), fz = Math.cos(th); // fz>0 = 얼굴 쪽
+        if (fz > 0.35 && phi < 0.95) continue; // 얼굴은 비움
+        const cp = Math.cos(phi), spp = Math.sin(phi);
+        const root = new V(cx + fx * rx * cp, yc + ry * spp, czh + fz * rz * cp);
+        const out = new V(fx * cp / rx, spp / ry, fz * cp / rz).normalize();
+        // 정수리는 뒤로 넘기고, 옆·뒤는 아래로 흘러내린다
+        const flow = new V(fx * 0.25, -1, fz < 0.2 ? -0.35 : -0.15).normalize().lerp(new V(fx * 0.4, -0.25, -1).normalize(), Math.max(0, spp - 0.4)).normalize();
+        const dir = flow.clone().addScaledVector(out, 0.18).normalize();
+        const front = fz > 0.2;
+        const L = (front ? 0.13 : 0.3 + (1 - Math.abs(fz)) * 0.04 + R() * 0.08) * M, w = (0.06 + R() * 0.03) * M;
+        card(root.clone().addScaledVector(out, 0.004 * M), dir, out, L, w);
+      }
+    }
+    // 정수리 덮개: 표면을 따라 뒤로 눕는 짧은 가닥
+    for (let k = 0; k < 16; k++) {
+      const th = (k / 16) * Math.PI * 2, fx = Math.sin(th), fz = Math.cos(th);
+      const root = new V(cx + fx * rx * 0.35, yc + ry * 0.97, czh + fz * rz * 0.35);
+      const dir = new V(fx * 0.3, -0.35, -1).normalize(), out = new V(fx * 0.3, 1, fz * 0.3).normalize();
+      card(root, dir, out, 0.16 * M, 0.09 * M);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    const mesh = new THREE.Mesh(g, hm); attach(mesh, 'Head'); G.parts.hair = mesh;
+  }
   // ---- 어깨 보호구 (갑옷 단계에 따라 보임)
   G.pads = [];
   for (const [bn, side] of [['LeftArm', 1], ['RightArm', -1]]) {
@@ -184,6 +244,15 @@ export function buildGear(pl) {
     const pad = new THREE.Mesh(new THREE.SphereGeometry(0.085 * M, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), m);
     pad.scale.set(1.15, 0.8, 1.05); pad.position.set(p.x + side * 0.02 * M, p.y + 0.015 * M, p.z); pad.rotation.z = -side * 0.35;
     attach(pad, bn); pad.visible = false; G.pads.push(pad);
+  }
+  // ---- 전투 칠(황토 물감): 피부 메시의 원래 정점 좌표(=몸 좌표, 휴지 자세)로 위치를 넘겨 셰이더가 그린다
+  {
+    const hp2 = prof(head.y + (top.y - head.y) * 0.35, 0.03 * M, 0.2 * M, head.x) || { xmax: 0.08 * M, zmin: head.z - 0.1 * M, zmax: head.z + 0.1 * M };
+    pl.paintU = {
+      uHeadC: { value: new V(head.x, head.y, (hp2.zmin + hp2.zmax) / 2) }, uFwd: { value: new V(0, 0, 1) }, uUpV: { value: new V(0, 1, 0) }, uRgt: { value: new V(1, 0, 0) },
+      uFace: { value: new THREE.Vector4(hp2.xmax, (hp2.zmax - hp2.zmin) / 2, top.y - head.y, female ? 1 : 0) },
+      uBody: { value: new THREE.Vector4(shY - head.y, halfW, M, 0) },
+    };
   }
   return G;
 }
@@ -205,13 +274,37 @@ export function applyArmorLook(G, id) {
 }
 
 // 피부색 보정: 지나치게 주황빛인 피부를 자연스러운 구릿빛으로, 그늘진 쪽엔 살짝 붉은 혈색(피부 투과 느낌)
-export function skinPatch(sh) {
-  sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+export function skinPatch(sh, U) {
+  if (U) Object.assign(sh.uniforms, U);
+  sh.vertexShader = 'varying vec3 vBind;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBind = position;');
+  sh.fragmentShader = 'varying vec3 vBind;\nuniform vec3 uHeadC, uFwd, uUpV, uRgt; uniform vec4 uFace, uBody;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
     { vec3 c = diffuseColor.rgb; float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)); float sat = (mx - mn) / max(mx, 1e-3);
       float skin = smoothstep(0.45, 0.7, sat) * step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.05, 0.25, c.r - c.g);
       float l = dot(c, vec3(0.3, 0.59, 0.11));
       vec3 tan = l * vec3(1.32, 0.98, 0.72);
-      diffuseColor.rgb = mix(c, tan, skin * 0.55); }`)
+      diffuseColor.rgb = mix(c, tan, skin * 0.55);
+      ${U ? `
+      // 황토 전투 칠: 얼굴(눈 아래), 팔뚝 띠, 가슴(남자) — 휴지 자세 좌표 기준이라 움직여도 몸에 붙어 있다
+      float u = uBody.z; vec3 d = vBind - uHeadC;
+      float fx = dot(d, uRgt), fy = dot(d, uUpV), fz = dot(d, uFwd);
+      float rough = 0.75 + 0.25 * sin(vBind.x * 900.0 / u + vBind.y * 700.0 / u);
+      float paint = 0.0;
+      float front = smoothstep(uFace.y * 0.35, uFace.y * 0.65, fz);
+      float eyeY = uFace.z * 0.35;
+      if (uFace.w > 0.5) {
+        paint += front * step(abs(fy - (eyeY - 0.022 * u)), 0.011 * u * rough) * step(abs(fx), uFace.x * 0.9);
+      } else {
+        for (int k = 0; k < 2; k++) { float sx = uFace.x * (0.3 + float(k) * 0.2);
+          paint += front * step(abs(abs(fx) - sx), 0.007 * u * rough) * step(fy, eyeY - 0.012 * u) * step(eyeY - 0.06 * u, fy); }
+        float cy = fy - uBody.x;
+        float vx = 0.05 * u + (-cy) * 0.55;
+        paint += step(cy, -0.06 * u) * step(-0.24 * u, cy) * step(abs(abs(fx) - vx), 0.011 * u * rough) * step(0.0, fz + 0.02 * u);
+      }
+      float ax = abs(fx) - uBody.y, ay = fy - uBody.x;
+      paint += step(abs(ax - 0.1 * u), 0.012 * u * rough) * step(abs(ay), 0.1 * u);
+      paint += step(abs(ax - 0.135 * u), 0.006 * u * rough) * step(abs(ay), 0.1 * u);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.08, 0.03), clamp(paint, 0.0, 1.0) * skin * 0.85);` : ''}
+    }`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
     { float wrap = 1.0 - max(dot(normal, vec3(0.0, 0.0, 1.0)), 0.0); totalEmissiveRadiance += diffuseColor.rgb * vec3(0.10, 0.035, 0.02) * wrap; }`);
 }

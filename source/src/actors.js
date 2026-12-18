@@ -315,7 +315,7 @@ export class Player {
     this.boneMode = true;
     const m = skelClone(src);
     m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material);
-      const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh); }; o.material.customProgramCacheKey = () => 'rimskin';
+      const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh, this.paintU); }; o.material.customProgramCacheKey = () => 'rimskin' + (this.paintU ? 'p' : '');
       this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
     const holder = new THREE.Group(); holder.add(m); this.tilt.add(holder); this.skin = holder;
     holder.updateMatrixWorld(true);
