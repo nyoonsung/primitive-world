@@ -1,5 +1,6 @@
 // 원시의 경계 — 게임 진입점
 import * as THREE from 'three';
+import './atmos.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -11,6 +12,7 @@ import { H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, Z
 import { initAudio, sfx, setAmbience, setMuted, muted } from './audio.js';
 import { FX } from './fx.js';
 import { World, FOCUS } from './world.js';
+import { Ambient } from './ambient.js';
 import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM } from './actors.js';
 import { Builds, PIECES, PLACE, BUILD_SLOTS, MAT_NAME, S as CELL } from './build.js';
 import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFFHANDS, ARMORS, STATIONS, RECIPES, RECIPE_CATS } from './items.js';
@@ -167,6 +169,12 @@ function setupWorld() {
   G.world = world;
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds;
+  G.ambient = new Ambient(scene, world.time.u);
+  // 바닥을 깐 곳엔 풀이 뚫고 올라오지 않게
+  world.grassBlock = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); return builds.pieces.has(`c:${cx}:${cz}:0`) || builds.pieces.has(`r:${cx}:${cz}:0`); };
+  { const ap = builds.addPiece.bind(builds), rp = builds.removePiece.bind(builds);
+    builds.addPiece = (sp, hp) => { const r = ap(sp, hp); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; };
+    builds.removePiece = (sp, k) => { const r = rp(sp, k); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; }; }
   if (quality.low) world.grass.visible = false;
   if (G.tex.sky) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(G.tex.sky).texture; pm.dispose(); }
   // 후처리(블룸) 패스는 비용 대비 효과가 작아 끔 — 직접 렌더
@@ -216,7 +224,12 @@ function cullActors() {
   }
 }
 function renderFrame() {
+  if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
   if (world) { world.cull(camera); cullActors(); }
+  if (G.ambient && G.player) {
+    const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
+    if (!quality.low) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
+  }
   dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   renderer.render(scene, camera);
@@ -1558,7 +1571,7 @@ function frame(now) {
     hudT -= dt; if (hudT <= 0) { hudT = 0.08; updHud(dt); }
     mapT -= dt; if (mapT <= 0) { mapT = 0.25; drawMap(); }
     G.night = world.updateSky(G.phase, player.pos, dt);
-    RIM.color.value.setRGB(1, 0.86, 0.66).lerp(new THREE.Color(0.55, 0.7, 1.0), G.night); RIM.strength.value = 0.28 + G.night * 0.5;
+    RIM.color.value.setRGB(1, 0.86, 0.66).lerp(new THREE.Color(0.55, 0.7, 1.0), G.night); RIM.strength.value = 0.3 - G.night * 0.16 + (world.skyU.golden.value || 0) * 0.25; RIM.color.value.lerp(new THREE.Color(1, 0.6, 0.35), (world.skyU.golden.value || 0) * 0.6);
     const nearestFire = builds.places.filter(p => p.kind === 'fire' && p.lit).reduce((m, p) => Math.min(m, Math.hypot(p.x - player.pos.x, p.z - player.pos.z)), 99);
     setAmbience(clamp(1 - nearestFire / 14, 0, 1), 0.04 + G.night * 0.05);
     if (G.hp < G.maxHp * 0.25 && G.respawnT < 0) { G.heartT = (G.heartT || 0) - dt; if (G.heartT <= 0) { G.heartT = 1.1; sfx.heart(); } }
