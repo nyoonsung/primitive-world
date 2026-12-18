@@ -13,6 +13,7 @@ import { initAudio, sfx, setAmbience, setMuted, muted } from './audio.js';
 import { FX } from './fx.js';
 import { World, FOCUS } from './world.js';
 import { Ambient } from './ambient.js';
+import { Post } from './post.js';
 import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM } from './actors.js';
 import { Builds, PIECES, PLACE, BUILD_SLOTS, MAT_NAME, S as CELL } from './build.js';
 import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFFHANDS, ARMORS, STATIONS, RECIPES, RECIPE_CATS } from './items.js';
@@ -223,6 +224,7 @@ function cullActors() {
     if (e._sh !== sh) { e._sh = sh; e.root.traverse(o => { if (o.isMesh) o.castShadow = sh; }); }
   }
 }
+let post = null;
 function renderFrame() {
   if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
   if (world) { world.cull(camera); cullActors(); }
@@ -232,7 +234,23 @@ function renderFrame() {
   }
   dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
-  renderer.render(scene, camera);
+  // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
+  if (!quality.low && world) {
+    if (!post) { try { post = new Post(renderer); } catch (e) { quality.noPost = true; } }
+  }
+  if (post && !quality.low && !quality.noPost && world) {
+    if (renderer.toneMapping !== THREE.NoToneMapping) renderer.toneMapping = THREE.NoToneMapping;
+    const night = G.night || 0, golden = world.skyU.golden.value;
+    const moonUp = night > 0.5;
+    post.render(scene, camera, {
+      sunWorld: moonUp ? world.skyU.moonDir.value : world.skyU.sunDir.value,
+      sunCol: moonUp ? new THREE.Color(0.35, 0.45, 0.7) : world.sun.color,
+      exposure: renderer.toneMappingExposure, shaft: moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: 0.22 + night * 0.12, time: performance.now() / 1000,
+    });
+  } else {
+    if (renderer.toneMapping !== THREE.ACESFilmicToneMapping) renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.setRenderTarget(null); renderer.render(scene, camera);
+  }
 }
 
 // ---------- 새 게임 / 이어하기
