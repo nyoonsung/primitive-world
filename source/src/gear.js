@@ -144,7 +144,7 @@ export function buildGear(pl) {
       const rx0 = halfW * (0.4 + layer * 0.08), rz0 = dz * (0.72 + layer * 0.08), rx1 = halfW * rxo, rz1 = dz * (female ? 1.15 : 1.4) * (1 + layer * 0.1);
       for (let k = 0; k < N; k++) {
         const a = ((k + layer * 0.5) / N) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-        const fr = Math.max(0, sa); if (female && sa > 0.4) continue;
+        const fr = Math.max(0, sa); if (sa > (female ? 0.4 : 0.62)) continue;
         const shoulder = Math.abs(ca);
         const p0 = new V(neck.x + ca * rx0, shY + (0.07 - layer * 0.02) * M, cz + sa * rz0);
         const p1 = new V(neck.x + ca * rx1 * (1 + shoulder * 0.12), shY - (drop * (1 - fr * 0.6) + shoulder * 0.03) * M, cz + sa * rz1);
@@ -190,6 +190,23 @@ export function buildGear(pl) {
       attach(grp, 'Hips'); G.parts.belt = grp;
     }
   }
+  // ---- 앞·뒤 가죽 덧자락 (남자): 허리띠에서 허벅지 중간까지
+  if (!female && G.parts.belt) {
+    const yb = hips.y + 0.03 * M, hp = prof(yb, 0.03 * M, halfW * 0.95);
+    if (hp) {
+      const km = new THREE.MeshStandardMaterial({ map: capeTex(20, 22, false), alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.8 });
+      km.onBeforeCompile = (sh) => backlight(sh, '1.0'); km.customProgramCacheKey = () => 'kilt';
+      const grp = new THREE.Group();
+      for (const [zz, s] of [[hp.zmax + 0.012 * M, 1], [hp.zmin - 0.012 * M, -1]]) {
+        const L = 0.3 * M, w = 0.17 * M;
+        const pg = new THREE.PlaneGeometry(w, L, 1, 4); pg.translate(0, -L / 2, 0);
+        const p = pg.attributes.position; for (let i = 0; i < p.count; i++) { const t = -p.getY(i) / L; p.setZ(i, s * t * t * 0.05 * M); p.setX(i, p.getX(i) * (1 + t * 0.25)); }
+        pg.computeVertexNormals();
+        const m = new THREE.Mesh(pg, km); m.position.set(0, yb, zz); grp.add(m);
+      }
+      attach(grp, 'Hips'); G.parts.kilt = grp;
+    }
+  }
   // ---- 머리카락 (남자): 모델의 각진 머리 모양을 덮는 긴 야생 머리
   if (!female) {
     const hp = [];
@@ -197,7 +214,7 @@ export function buildGear(pl) {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, y1 = -1e9;
     for (let i = 0; i < hp.length; i += 3) { x0 = Math.min(x0, hp[i]); x1 = Math.max(x1, hp[i]); z0 = Math.min(z0, hp[i + 2]); z1 = Math.max(z1, hp[i + 2]); y1 = Math.max(y1, hp[i + 1]); }
     const yc = head.y + (top.y - head.y) * 0.42, cx = (x0 + x1) / 2, czh = (z0 + z1) / 2;
-    const rx = (x1 - x0) / 2 * 1.08, rz = (z1 - z0) / 2 * 1.08, ry = (y1 - yc) * 1.08;
+    const rx = (x1 - x0) / 2 * 1.03, rz = (z1 - z0) / 2 * 1.03, ry = (y1 - yc) * 1.03;
     const hm = new THREE.MeshStandardMaterial({ map: hairTex(), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.55 });
     hm.onBeforeCompile = (sh) => backlight(sh, '1.4'); hm.customProgramCacheKey = () => 'hair';
     const pos = [], uv = [], nor = [];
@@ -218,10 +235,10 @@ export function buildGear(pl) {
         const root = new V(cx + fx * rx * cp, yc + ry * spp, czh + fz * rz * cp);
         const out = new V(fx * cp / rx, spp / ry, fz * cp / rz).normalize();
         // 정수리는 뒤로 넘기고, 옆·뒤는 아래로 흘러내린다
-        const flow = new V(fx * 0.25, -1, fz < 0.2 ? -0.35 : -0.15).normalize().lerp(new V(fx * 0.4, -0.25, -1).normalize(), Math.max(0, spp - 0.4)).normalize();
-        const dir = flow.clone().addScaledVector(out, 0.18).normalize();
+        const flow = new V(fx * 0.08, -1, fz < 0.2 ? -0.12 : -0.05).normalize().lerp(new V(fx * 0.2, -0.35, -1).normalize(), Math.max(0, spp - 0.5)).normalize();
+        const dir = flow.clone().addScaledVector(out, 0.05).normalize();
         const front = fz > 0.2;
-        const L = (front ? 0.13 : 0.3 + (1 - Math.abs(fz)) * 0.04 + R() * 0.08) * M, w = (0.06 + R() * 0.03) * M;
+        const L = (front ? 0.1 : 0.22 + (1 - Math.abs(fz)) * 0.04 + R() * 0.07) * M, w = (0.06 + R() * 0.03) * M;
         card(root.clone().addScaledVector(out, 0.004 * M), dir, out, L, w);
       }
     }

@@ -88,3 +88,9 @@
 ## v3.4 (아티팩트 1797583159-2aff)
 - 남자 주인공 머리카락: 머리 정점으로 맞춘 타원체 위 6줄 카드(얼굴 비움)+정수리 덮개, 캔버스 머리결 텍스처
 - 황토 전투 칠: skinPatch에 vBind(정점 원래 좌표=몸 좌표) 기반 — 남: 눈 아래 세로줄·팔 띠·가슴 V, 여: 눈 아래 가로 띠·팔 띠. pl.paintU 유니폼
+
+## v3.5 남자 주인공 교체 (아티팩트 1797585408-6827)
+- MakeHuman/MPFB2(CC0) 기본 몸 + 남성·근육·이상 비율·키 타깃 → /home/claude/mh/morph.py
+- 피부 텍스처: UV→3D 위치 래스터화 후 위치 기반 칠(paint.py): 구릿빛 피부·혈색, 눈썹, 턱수염·콧수염, 두피 머리, 입술/유두/손발톱(MPFB 마스크), 가죽 허리싸개·모피 테, 발싸개, 흙먼지, 흉터
+- Blender(bpy 5.3) build_blend.py: 메시+눈(분할·정점색 홍채), Mixamo 뼈대(rig.mixamo.json)+가중치 → GLB → gltf-transform webp 2048 + meshopt → models/primal-human.txt (기존은 /home/claude/mh/primal-human-old.txt)
+- gear: 남자 앞섶 열린 어깨걸이, 앞뒤 가죽 덧자락, 머리카락 카드 머리에 밀착
