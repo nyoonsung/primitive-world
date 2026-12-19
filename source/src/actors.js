@@ -264,14 +264,14 @@ function scaleAng(q, k, out) {
 }
 const _sA = new THREE.Quaternion(), _sB = new THREE.Quaternion(), _sC = new THREE.Quaternion(), _sD = new THREE.Quaternion();
 // 클립 한 장면의 뼈 회전 (보폭 확대: 허벅지·윗팔만 크게, 무릎·팔꿈치는 굽힘만 늘리고, 발·손은 정강이·팔뚝을 따라가게)
-function clipPose(c, t, amp, o) {
+function clipPose(c, t, amp, o, armX = 1) {
   for (const b of A_ORDER) sampleQ(c, b, t, o[b] || (o[b] = new THREE.Quaternion()));
-  if (amp !== 1 && c.mean) for (const sd of ['Left', 'Right']) {
-    for (const [T, S, F, To, kk] of [[sd + 'UpLeg', sd + 'Leg', sd + 'Foot', sd + 'ToeBase', 0.3], [sd + 'Arm', sd + 'ForeArm', sd + 'Hand', null, 0.5]]) {
+  if ((amp !== 1 || armX !== 1) && c.mean) for (const sd of ['Left', 'Right']) {
+    for (const [T, S, F, To, kk, ax] of [[sd + 'UpLeg', sd + 'Leg', sd + 'Foot', sd + 'ToeBase', 0.3, 1], [sd + 'Arm', sd + 'ForeArm', sd + 'Hand', null, 0.5, armX]]) {
       const kL = _sA.copy(o[T]).invert().multiply(o[S]);          // 무릎(팔꿈치) 로컬
       const aL = _sB.copy(o[S]).invert().multiply(o[F]);          // 발목(손목) 로컬
       const tL = To ? _sC.copy(o[F]).invert().multiply(o[To]) : null;
-      const m = c.mean[T]; _sD.copy(m).invert().multiply(o[T]); scaleAng(_sD, amp, _sD); o[T].copy(m).multiply(_sD);
+      const m = c.mean[T]; _sD.copy(m).invert().multiply(o[T]); scaleAng(_sD, amp * ax, _sD); o[T].copy(m).multiply(_sD);
       scaleAng(kL, 1 + (amp - 1) * kk, kL); o[S].copy(o[T]).multiply(kL);
       o[F].copy(o[S]).multiply(aL); if (To) o[To].copy(o[F]).multiply(tL);
     }
@@ -280,7 +280,7 @@ function clipPose(c, t, amp, o) {
 }
 const FIN = {}, _kL = new THREE.Quaternion(), _kF = new THREE.Quaternion(), _kT = new THREE.Quaternion(), _kV = new THREE.Vector3(), _kX = new THREE.Vector3(1, 0, 0), _kR = new THREE.Quaternion();
 // 기준 자세: 다리 -Y, 무릎 앞 +Z. 정강이 방향이 허벅지 기준으로 뒤(-Z)로 최소 KMIN 만큼은 굽어 있게
-const KMIN = 0.07;
+const KMIN = 0.07, _lnQ = new THREE.Quaternion();
 function kneeLimit(T, S, F, To) {
   if (!T || !S) return;
   _kL.copy(T).invert().multiply(S);
@@ -448,7 +448,7 @@ export class Player {
     const P0 = this._pI || (this._pI = {}), P1 = this._pW || (this._pW = {}), P2 = this._pR || (this._pR = {});
     if (wI > 0.001) clipPose(A.idle, this.idleT, 1, P0);
     if (wW > 0.001) clipPose(A.walk, this.locoPh * A.walk.dur, amp, P1);
-    if (wR > 0.001) clipPose(A.run, this.locoPh * A.run.dur, amp, P2);
+    if (wR > 0.001) clipPose(A.run, this.locoPh * A.run.dur, amp, P2, 1.3);
     for (const b of A_ORDER) {
       acc.set(0, 0, 0, 0);
       if (wI > 0.001) addW(acc, P0[b], wI);
@@ -459,6 +459,9 @@ export class Player {
       (FIN[b] || (FIN[b] = new THREE.Quaternion())).copy(acc);
     }
     // 관절 한계: 무릎은 앞으로만 굽는다 (모캡 데이터의 과신전·역굽힘 제거). 발은 정강이를 따라감
+    // 달리기: 속도가 붙을수록 상체를 앞으로 숙인다 (허리에서 굽힘)
+    const lean = wR * (0.07 + 0.13 * clamp((v - vr) / vr, 0, 1)) * (ac ? 1 - this.actW : 1);
+    if (lean > 0.002) { _lnQ.setFromAxisAngle(_kX, lean); for (const b of A_UPPER) if (FIN[b]) FIN[b].premultiply(_lnQ); }
     for (const sd of ['Left', 'Right']) kneeLimit(FIN[sd + 'UpLeg'], FIN[sd + 'Leg'], FIN[sd + 'Foot'], FIN[sd + 'ToeBase']);
     for (const b of A_ORDER) this.setBone(b, FIN[b]);
     // 엉덩이 높이·앞뒤 이동 (웅크리기, 무게중심)

@@ -15,6 +15,9 @@ const arrow = (c) => sv(`<path d="M4 20L19 5" stroke="#c8a070" stroke-width="2"/
 export const BRONZE = 0xc8853e, IRON = 0x9aa3ad;
 
 export const ICON = Object.assign({}, BASE_ICON, {
+  pet_wolf: sv('<circle cx="12" cy="12" r="10" fill="#9fd8ff" opacity=".22"/><path d="M5 17l2-9 3 3h4l3-3 2 9-7 3z" fill="#d8ecff"/><circle cx="10" cy="14" r="1" fill="#2a4a6a"/><circle cx="14" cy="14" r="1" fill="#2a4a6a"/>'),
+  pet_deer: sv('<circle cx="12" cy="12" r="10" fill="#a8ffb8" opacity=".22"/><path d="M8 4l1 4M6 6l3 2M16 4l-1 4M18 6l-3 2" stroke="#c8a070" stroke-width="1.5"/><path d="M8 10h8l-1 8-3 2-3-2z" fill="#c8f0b0"/><circle cx="10.5" cy="13" r=".9" fill="#2a4a2a"/><circle cx="13.5" cy="13" r=".9" fill="#2a4a2a"/>'),
+  pet_boar: sv('<circle cx="12" cy="12" r="10" fill="#ffb26a" opacity=".22"/><ellipse cx="12" cy="13" rx="7" ry="6" fill="#e8c8a0"/><ellipse cx="12" cy="15" rx="3" ry="2" fill="#c89878"/><path d="M8 16l-1 2M16 16l1 2" stroke="#fff" stroke-width="1.4"/><circle cx="9.5" cy="11" r=".9" fill="#3a2a1a"/><circle cx="14.5" cy="11" r=".9" fill="#3a2a1a"/>'),
   clay: sv('<path d="M4 15c0-5 4-8 8-8s8 3 8 8-4 5-8 5-8 0-8-5z" fill="#b8704a"/><path d="M8 12c2-2 6-2 8 0" stroke="#e09a70" stroke-width="1.4" fill="none"/>'),
   coal: ore('#1a1a1a', '#3a3632'), copper_ore: ore('#d8793a'), tin_ore: ore('#d8dde0'), iron_ore: ore('#b05a40', '#5a5550'),
   charcoal: sv('<rect x="4" y="8" width="16" height="9" rx="3" fill="#222"/><path d="M7 10l4 5M12 10l4 5" stroke="#555"/>'),
@@ -208,6 +211,10 @@ export const RECIPES = [
   R('iron_bulk', '철 주괴 ×3', 'furnace', { iron_ore: 5, coal: 4 }, { iron_ingot: 3 }, '광물', '한꺼번에 녹이면 연료가 덜 든다.', { icon: 'iron_ingot', need: 'anvilBuilt' }),
   R('bone_meal', '뼈 거름 (씨앗)', 'bench', { bone: 1, fiber: 2 }, { seed: 2 }, '재료', '뼛가루와 풀씨를 섞어 씨앗을 얻는다.', { icon: 'seed' }),
   // ---- 최종 목표
+  // ---- 정령 짐승 (펫)
+  R('pet_wolf', '달빛 늑대 부르기', 'bench', { fang: 3, hide: 2, berry: 4 }, 'pet:wolf', '정령', '정령 늑대가 곁에 온다. "여기서 일해"라고 하면 근처의 나무·섬유·깃털을 천천히 모아 상자에 넣는다.', { icon: 'pet_wolf' }),
+  R('pet_deer', '이끼 사슴 부르기', 'bench', { herb: 4, berry: 6, rope: 2 }, 'pet:deer', '정령', '정령 사슴이 열매·약초·버섯·섬유를 모아 온다.', { icon: 'pet_deer' }),
+  R('pet_boar', '바위 멧돼지 부르기', 'bench', { cooked: 3, stone: 15, hide: 3, rope: 2 }, 'pet:boar', '정령', '정령 멧돼지가 돌·점토·구리·주석·석탄을 파낸다. (화로를 지은 뒤)', { icon: 'pet_boar', need: 'furnace' }),
   R('sail', '돛', 'tanner', { leather: 8, rope: 6, eagle_plume: 1 }, { sail: 1 }, '여정', '큰 카누에 달 돛.', { icon: 'sail' }),
 ];
 ITEMS.sail = '돛'; ITEMS.bark = '나무껍질';
@@ -215,7 +222,7 @@ ITEMS.sail = '돛'; ITEMS.bark = '나무껍질';
 RECIPES.find(r => r.id === 'leather').cost = { hide: 2, wood: 1 };
 RECIPES.find(r => r.id === 'leather').give = { leather: 2 }; RECIPES.find(r => r.id === 'leather').name = '무두질 가죽 ×2';
 export const RECIPES_VISIBLE = () => RECIPES.filter(r => !r.hidden);
-export const RECIPE_CATS = ['전체', '도구', '무기', '방어구', '재료', '광물', '음식·약', '탄환', '설치물', '여정'];
+export const RECIPE_CATS = ['전체', '도구', '무기', '방어구', '재료', '광물', '음식·약', '탄환', '설치물', '정령', '여정'];
 
 // 설치물 (건축 모드 슬롯이 아닌 아이템으로 설치)
 export const PLACEABLE = { furnace: '화로', pot: '조리솥', tanner: '무두질대', chest: '나무 상자', farm: '밭', totem: '귀환 토템', anvil: '모루' };

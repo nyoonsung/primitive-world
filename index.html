@@ -68,6 +68,7 @@ button{font:inherit;color:inherit;cursor:pointer}
       <div class="modes" id="modes"></div>
       <button class="go disp" id="startBtn">사냥을 시작한다</button>
       <div class="small-links"><button id="helpBtn">조작법</button><span id="record"></span></div>
+      <div id="acct"></div>
     </div>
   </div>
 </div>
@@ -90,6 +91,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 #clock .pr{height:5px;border-radius:3px;margin-top:6px;background:linear-gradient(90deg,#f6c76b 0 60%,#c76a4a 60% 66%,#2b3a6a 66% 96%,#f6c76b 96%);position:relative}
 #clock .pr b{position:absolute;top:-3px;width:3px;height:11px;background:#fff;border-radius:2px;box-shadow:0 0 4px #000}
 #obj{position:absolute;right:14px;top:252px;width:236px;font-size:13px;padding:9px 12px;line-height:1.55}
+#petbox{position:absolute;right:14px;bottom:110px;width:236px;font-size:12px;padding:6px 10px;display:grid;gap:4px}
+.petrow{display:flex;gap:7px;align-items:center;line-height:1.3}.petrow svg{width:26px;height:26px;flex:none}.petrow .pd{color:var(--dim);font-size:11px}
+@media(max-width:760px){#petbox{display:none}}
 #obj>b{color:var(--ember);font-weight:700;display:block;margin-bottom:3px}
 .qsteps b{color:#ffdcae}
 #wp{position:absolute;left:0;top:0;display:none;pointer-events:none}
@@ -150,6 +154,7 @@ button{font:inherit;color:inherit;cursor:pointer}
   <div id="stats" class="pnl"></div>
   <div id="clock" class="pnl"><div class="d disp" id="dayT">1일째</div><div class="ph" id="phT">낮</div><div class="pr"><b id="phB"></b></div></div>
   <div id="obj" class="pnl"></div>
+  <div id="petbox" class="pnl hide"></div>
   <div id="boss" class="hide"><div class="nm disp" id="bossN"></div><div class="t"><i id="bossF"></i></div></div>
   <div id="toasts"></div>
   <div id="mapbox" class="pnl"><canvas id="mini" width="160" height="160"></canvas><div id="fire">모닥불 <span id="fireP"></span><div class="t"><i id="fireF"></i></div></div><div id="zone"></div></div>
@@ -177,6 +182,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .rc.done{opacity:.5}
 .row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .btn{border:1px solid var(--line);background:rgba(255,255,255,.06);border-radius:11px;padding:11px 18px;min-height:44px}
+.acct-row{display:flex;gap:6px;align-items:center;justify-content:space-between;font-size:13px}
+.acct-form{display:grid;gap:6px}.acct-form input{background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:inherit;font:inherit;font-size:14px}
+#acct{margin-top:8px}.acct-msg{font-size:12px;color:var(--dim);line-height:1.4}
 .btn.pri{background:#ff8a3d;color:#2a1206;border:0;font-weight:700}
 .perks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @media(max-width:640px){.perks{grid-template-columns:minmax(0,1fr)}}

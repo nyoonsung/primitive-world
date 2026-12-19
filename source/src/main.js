@@ -19,12 +19,15 @@ import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM } from
 import { Builds, PIECES, PLACE, BUILD_SLOTS, MAT_NAME, S as CELL } from './build.js';
 import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFFHANDS, ARMORS, STATIONS, RECIPES, RECIPE_CATS } from './items.js';
 import { QUESTS, ACTS, BEACON_COST, CANOE_COST } from './quests.js';
+import * as Cloud from './cloud.js';
+import { Pet, PETS, PET_FOOD } from './pets.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DAY = 480;
 const SAVE_KEY = 'primalwild.save.v3';
 const slotKey = (n) => n === 1 ? SAVE_KEY : SAVE_KEY + '.s' + n;
+Cloud.setSlotKey(slotKey);
 const MODEL_NAMES = ['primal-human', 'heroine-caveman', 'weapon-wood-club', 'weapon-stone-axe', 'source-spear', 'weapon-obsidian-dagger', 'weapon-hunting-bow', 'weapon-sling', 'weapon-wood-shield', 'weapon-torch',
   'wild-rabbit', 'wild-deer', 'wild-boar', 'wild-wolf', 'swamp-crocodile', 'giant-bear', 'giant-eagle', 'saber-predator'];
 const params = new URLSearchParams(location.search);
@@ -46,7 +49,7 @@ addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); ca
 
 // ---------- 게임 상태
 const G = window.__G = {
-  scene, camera, models: {}, enemies: [], items: [], projs: [], clock: 0, dt: 1 / 60, state: 'load', night: 0, day: 1,
+  scene, camera, models: {}, enemies: [], pets: [], items: [], projs: [], clock: 0, dt: 1 / 60, state: 'load', night: 0, day: 1,
   inv: {}, tools: {}, offs: {}, armors: {}, kits: {}, flags: {}, hotbar: [], armor: null, DAY, mode: { alphaHp: 1.5, enemyDmg: 1 }, phase: 0.03, slot: 1, quest: 0, stats: null, beacon: null, finale: false, won: false,
 };
 
@@ -261,6 +264,7 @@ function freshStats() {
 }
 function resetRun() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
+  for (const p of G.pets || []) p.dispose(); G.pets = [];
   for (const it of G.items) scene.remove(it.mesh); G.items = [];
   for (const p of G.projs) scene.remove(p.mesh); G.projs = [];
   for (const sp of [...builds.pieces.values()]) builds.removePiece(sp);
@@ -308,8 +312,9 @@ function writeSave() {
     v: 3, char: G.charId, clock: G.clock, day: G.day, inv: G.inv, tools: G.tools, hotbar: G.hotbar, offs: G.offs, armors: G.armors, armor: G.armor, kits: G.kits, flags: G.flags, quest: G.quest, stats: G.stats,
     hp: G.hp, hunger: G.hunger, warm: G.warm, spawn: G.spawn, bossDead: G.bossDead, benchEver: G.benchEver, weaponPref: player.item, offhand: player.offItem,
     pos: [player.pos.x, player.pos.y, player.pos.z], builds: builds.serialize(), beacon: G.beacon ? { hp: G.beacon.hp } : null, canoe: G.canoe, won: G.won,
+    pets: (G.pets || []).map(p => p.serialize()),
   };
-  try { d.savedAt = Date.now(); localStorage.setItem(slotKey(G.slot), JSON.stringify(d)); return true; } catch (e) { return false; }
+  try { d.savedAt = Date.now(); localStorage.setItem(slotKey(G.slot), JSON.stringify(d)); Cloud.pushSoon(); return true; } catch (e) { return false; }
 }
 function readSave(n = G.slot) { try { const s = localStorage.getItem(slotKey(n)); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
 function loadSave(d) {
@@ -321,6 +326,7 @@ function loadSave(d) {
   if (!builds.places.some(p => p.kind === 'fire' && Math.hypot(p.x, p.z) < 3)) builds.addPlace('fire', 0, 0, H(0, 0), { fuel: 60 });
   if (d.beacon) buildBeacon(true, d.beacon.hp);
   if (d.canoe) buildCanoe();
+  for (const pd of d.pets || []) { if (!PETS[pd.kind]) continue; const [x, z] = pd.pos || [G.spawn.x, G.spawn.z]; G.pets.push(new Pet(G, pd.kind, x, z, pd)); }
   setTimeout(() => { if (d.offhand && G.offs[d.offhand]) player.setOffhand(d.offhand); }, 0);
 }
 
@@ -612,6 +618,8 @@ function findInteract() {
     if (G.won) return { kind: 'sail', label: '카누에 올라 바다로 — 귀환' };
     return { kind: 'canoeWait', label: '카누가 기다린다. 봉화를 올리고 마지막 밤을 넘겨라' };
   }
+  { let bp = null, bd = 2.4; for (const p of G.pets) { const d = Math.hypot(p.pos.x - P.x, p.pos.z - P.z); if (d < bd) { bd = d; bp = p; } }
+    if (bp) return { kind: 'pet', pet: bp, label: `${bp.petName} 돌보기 · ${bp.status()}${bp.bagN ? ' · 가방 ' + bp.bagN : ''}` }; }
   for (const st of ['furnace', 'pot', 'tanner', 'anvil']) { const pl = builds.nearest(st, P.x, P.z, 2.6); if (pl) return { kind: 'station', st, label: `${STATIONS[st]} 사용` }; }
   const chest = builds.nearest('chest', P.x, P.z, 2.4); if (chest) return { kind: 'chest', pl: chest, label: '상자 열기' };
   const farm = builds.nearest('farm', P.x, P.z, 2.4);
@@ -643,6 +651,7 @@ function interact() {
     case 'none': break;
     case 'station': openCraft(it.st); break;
     case 'chest': openChest(it.pl); break;
+    case 'pet': openPet(it.pet); break;
     case 'plant': if (G.inv.seed > 0) { G.inv.seed--; it.pl.grow = 0; G.stats.planted++; sfx.pick(); toast('씨앗을 심었다. 하루 반이면 여문다.'); renderInv(); } break;
     case 'harvest': it.pl.grow = -1; it.pl.crop.visible = false; addItem('wheat', 4); addItem('seed', 2); sfx.pick(); break;
     case 'totem': openTotems(it.pl); break;
@@ -810,10 +819,11 @@ function startEnding() {
   setTimeout(() => el.innerHTML = '<div>부족의 카누들이 너를 맞으러 왔다</div>', 4500);
   setTimeout(() => { el.remove(); showResults(true); }, 9500);
   try { localStorage.removeItem(slotKey(G.slot)); } catch (e) { }
+  Cloud.markDeleted(G.slot);
   recordBest(true);
 }
 function recordBest(win) {
-  try { const r = JSON.parse(localStorage.getItem('primalwild.rec') || '{}'); r.bestDay = Math.max(r.bestDay || 0, G.day); if (win) { r.wins = (r.wins || 0) + 1; r.fastest = Math.min(r.fastest || 999, G.day); } localStorage.setItem('primalwild.rec', JSON.stringify(r)); } catch (e) { }
+  try { const r = JSON.parse(localStorage.getItem('primalwild.rec') || '{}'); r.bestDay = Math.max(r.bestDay || 0, G.day); if (win) { r.wins = (r.wins || 0) + 1; r.fastest = Math.min(r.fastest || 999, G.day); } localStorage.setItem('primalwild.rec', JSON.stringify(r)); Cloud.pushSoon(); } catch (e) { }
 }
 
 // ---------- 밤의 습격자
@@ -1079,6 +1089,8 @@ function step(dt) {
     e.update(dt);
     if ((e.dead && e.deadT > 4) || e.remove) { e.dispose(); G.enemies.splice(i, 1); if (G.boss === e) G.boss = null; }
   }
+  // 정령 짐승
+  for (const p of G.pets) p.update(dt);
   // 서로 밀어내기
   const E = G.enemies;
   for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
@@ -1248,7 +1260,7 @@ function nearStations() {
   return out;
 }
 function recipeCost(r) { if (builds.canAfford(r.cost)) return r.cost; if (r.alt) { const c = Object.assign({}, r.cost); for (const k in c) if (k === 'coal' || k === 'charcoal') delete c[k]; Object.assign(c, r.alt); if (builds.canAfford(c)) return c; } return null; }
-function owns(r) { const g = r.give; if (typeof g !== 'string') return false; if (g.startsWith('o:')) return G.offs[g.slice(2)]; if (g.startsWith('a:')) return G.armors[g.slice(2)]; if (g.startsWith('p:')) return false; return G.tools[g]; }
+function owns(r) { const g = r.give; if (typeof g !== 'string') return false; if (g.startsWith('o:')) return G.offs[g.slice(2)]; if (g.startsWith('a:')) return G.armors[g.slice(2)]; if (g.startsWith('p:')) return false; if (g.startsWith('pet:')) return (G.pets || []).some(p => p.kind === g.slice(4)); return G.tools[g]; }
 function openCraft(st) {
   if (G.modal) return;
   G.modal = 'craft'; craftStation = st || null; craftTab = 'craft'; if (document.pointerLockElement) document.exitPointerLock();
@@ -1305,6 +1317,7 @@ function craft(id, all) {
       if (g.startsWith('o:')) { const k = g.slice(2); G.offs[k] = true; player.setOffhand(k); }
       else if (g.startsWith('a:')) { const k = g.slice(2); G.armors[k] = true; if (!G.armor || ARMORS[k].def >= ARMORS[G.armor].def) { G.armor = k; player.setArmor(k); } }
       else if (g.startsWith('p:')) { const k = g.slice(2); G.kits[k] = (G.kits[k] || 0) + 1; }
+      else if (g.startsWith('pet:')) summonPet(g.slice(4));
       else giveTool(g);
     } else for (const k in g) { G.inv[k] = (G.inv[k] || 0) + g[k]; G.stats.got[k] = (G.stats.got[k] || 0) + g[k]; }
   }
@@ -1557,6 +1570,88 @@ function updateCamera(dt) {
   const co = G.dbg && G.dbg.camOv; if (co) { camera.position.set(...co.p); camera.lookAt(...co.t); camera.fov = co.fov || 35; camera.updateProjectionMatrix(); }
 }
 
+// ---------- 정령 짐승
+function summonPet(kind) {
+  const P = player.pos, a = player.yaw + Math.PI * 0.75;
+  const p = new Pet(G, kind, P.x + Math.sin(a) * 2.5, P.z + Math.cos(a) * 2.5);
+  G.pets.push(p); fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, 40, 'spark'); sfx.level();
+  toast(`${p.petName}이(가) 빛 속에서 나타났다! 곁에서 E로 명령할 수 있다`, 'big good');
+  writeSave();
+}
+G.onPetEvent = (p, ev, bag) => {
+  if (ev === 'level') { toast(`${p.petName} Lv.${p.lv} — 손이 빨라졌다`, 'good'); sfx.level(); }
+  else if (ev === 'tired') toast(`${p.petName}이(가) 지쳐 잠들었다. 먹이를 주면 다시 일한다`, 'warn');
+  else if (ev === 'deliver') { const t = Object.entries(bag).map(([k, v]) => `${ITEMS[k]} ${v}`).join(', '); if (Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) < 60) toast(`${p.petName}이(가) 상자에 넣었다: ${t}`); }
+};
+function openPet(p) {
+  if (G.modal) return;
+  G.modal = 'pet'; if (document.pointerLockElement) document.exitPointerLock();
+  const render = () => {
+    const need = 12 + p.lv * 10, bagT = Object.entries(p.bag).filter(([, v]) => v > 0).map(([k, v]) => `${ICON[k] || ''}${ITEMS[k]} ${v}`).join(' · ') || '비어 있다';
+    const foods = Object.keys(PET_FOOD).filter(k => G.inv[k] > 0);
+    $('sheet').innerHTML = `<h2 class="disp">${esc(p.petName)} <span style="font-size:14px;color:var(--dim)">Lv.${p.lv}</span></h2>
+      <p class="sub">${esc(p.P.desc)} · 일하는 반경 22m · 가방 ${p.cap}칸 · 한 번에 약 ${Math.round(p.workTime)}초</p>
+      <div style="display:grid;gap:6px;margin:10px 0">
+        <div>상태: <b>${esc(p.status())}</b></div>
+        <div>기력 <div class="bar" style="display:inline-block;width:160px;height:8px;background:#333;border-radius:4px;vertical-align:middle"><i style="display:block;height:100%;width:${p.energy}%;background:#7fd88a;border-radius:4px"></i></div> ${Math.round(p.energy)}</div>
+        <div>경험 ${p.xp}/${need}</div>
+        <div>가방: ${bagT}</div>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        <button class="btn pri" id="pWork">여기서 일해</button>
+        <button class="btn" id="pFollow">따라와</button>
+        <button class="btn" id="pTake" ${p.bagN ? '' : 'disabled'}>가방 받기</button>
+      </div>
+      <div style="margin-top:10px;font-size:13px">먹이 주기: ${foods.length ? foods.map(k => `<button class="btn" data-food="${k}" style="padding:6px 10px;min-height:34px">${ICON[k] || ''}${ITEMS[k]} +${PET_FOOD[k]} (${G.inv[k]})</button>`).join(' ') : '<span class="sub">줄 수 있는 음식이 없다 (고기·열매·버섯·요리)</span>'}</div>
+      <p class="sub" style="margin-top:10px">일터 반경 32m 안에 나무 상자가 있으면 가방이 찰 때마다 알아서 넣는다.</p>
+      <div class="row"><button class="btn" id="closeM">닫기</button></div>`;
+    $('pWork').onclick = () => { p.setMode('work', player.pos); toast(`${p.petName}: 이 근처에서 일한다`); closeModal(); };
+    $('pFollow').onclick = () => { p.setMode('follow'); toast(`${p.petName}: 따라간다`); closeModal(); };
+    $('pTake').onclick = () => { const got = p.takeBag(G.inv); for (const k in got) G.stats.got[k] = (G.stats.got[k] || 0) + got[k]; renderInv(); checkQuest(); render(); };
+    $('sheet').querySelectorAll('[data-food]').forEach(b => b.onclick = () => { const k = b.dataset.food; if (G.inv[k] > 0 && p.energy < 100) { G.inv[k]--; p.feed(k); sfx.pick(); renderInv(); render(); } });
+    $('closeM').onclick = closeModal;
+  };
+  render(); $('modal').classList.remove('hide');
+}
+function renderPets() {
+  const el = $('petbox'); if (!el) return;
+  if (!G.pets.length || G.state !== 'play') { el.classList.add('hide'); return; }
+  el.classList.remove('hide');
+  el.innerHTML = G.pets.map(p => `<div class="petrow">${ICON['pet_' + p.kind] || ''}<span><b>${esc(p.petName)}</b> Lv.${p.lv} · ${esc(p.status())}<br><span class="pd">가방 ${p.bagN}/${p.cap} · 기력 ${Math.round(p.energy)}</span></span></div>`).join('');
+}
+// ---------- 계정 (클라우드 저장)
+function renderAcct() {
+  let el = $('acct'); if (!el) return;
+  const c = Cloud.cloud;
+  if (c.name) {
+    const st = c.status === 'sync' ? '동기화 중…' : c.status === 'err' ? '<span style="color:#ff8a6a">서버에 닿지 않음 — 로컬에 저장 중</span>' : c.lastSync ? '클라우드 저장 켜짐 ✓' : '클라우드 저장 켜짐';
+    el.innerHTML = `<div class="acct-row"><span>⛺ <b>${esc(c.name)}</b> · ${st}</span><button class="btn" id="acOut" style="min-height:34px;padding:6px 12px">로그아웃</button></div>`;
+    $('acOut').onclick = async () => { await Cloud.logout(); renderAcct(); };
+    return;
+  }
+  if (!el.dataset.open) {
+    el.innerHTML = `<button class="btn" id="acOpen" style="width:100%">로그인 · 회원가입 <span style="color:var(--dim);font-size:12px">— 어느 기기에서든 이어하기</span></button>`;
+    $('acOpen').onclick = () => { el.dataset.open = '1'; renderAcct(); };
+    return;
+  }
+  el.innerHTML = `<form id="acForm" class="acct-form" autocomplete="on">
+    <input id="acName" name="username" placeholder="아이디 (한글·영문·숫자 2~16자)" autocomplete="username" maxlength="16" required>
+    <input id="acPw" name="password" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password" maxlength="72" required>
+    <div class="acct-row"><button class="btn pri" type="submit" id="acIn">로그인</button><button class="btn" type="button" id="acReg">회원가입</button><button class="btn" type="button" id="acX">닫기</button></div>
+    <div id="acMsg" class="acct-msg">로그인하면 저장이 서버에 자동으로 올라가서, 나갔다 와도·다른 기기에서도 그대로 이어진다.</div></form>`;
+  const go = async (reg) => {
+    const name = $('acName').value.trim(), pw = $('acPw').value;
+    $('acMsg').textContent = reg ? '계정을 만드는 중…' : '로그인 중…';
+    try { await Cloud.login(name, pw, reg); delete el.dataset.open; toast(reg ? `환영한다, ${name}` : `돌아왔구나, ${name}`, 'good'); buildTitle(); }
+    catch (e) { $('acMsg').textContent = /fetch|network|Failed/i.test(e.message) ? '서버에 연결할 수 없다 (이 화면에서는 막혀 있을 수 있다)' : e.message; }
+  };
+  $('acForm').onsubmit = (e) => { e.preventDefault(); go(false); };
+  $('acReg').onclick = () => { if ($('acForm').reportValidity()) go(true); };
+  $('acX').onclick = () => { delete el.dataset.open; renderAcct(); };
+}
+Cloud.cloud.onChange = () => { if (G.state === 'title') renderAcct(); };
+addEventListener('pagehide', () => { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); } });
 // ---------- 타이틀
 let titleChar = 'primal-human';
 let titleDisplay = [];
@@ -1574,9 +1669,10 @@ function buildTitle() {
       <div style="flex:1;font-size:13px;line-height:1.3"><b>슬롯 ${i + 1}</b> · ${esc(CHARS[sv.char]?.name || '')} ${sv.day}일째<br><span style="color:var(--dim)">${esc(ACTS[QUESTS[sv.quest]?.act] || '')} · ${esc(QUESTS[sv.quest]?.title || '')}</span></div>
       <button class="btn pri" data-cont="${i + 1}" style="padding:8px 14px">이어하기</button><button class="btn" data-del="${i + 1}" style="padding:8px 10px" title="지우기">✕</button></div>` : '').join('');
   box.querySelectorAll('[data-cont]').forEach(b => b.onclick = () => { initAudio(); G.slot = +b.dataset.cont; const sv = readSave(G.slot); startGame(sv.char, sv); });
-  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { try { localStorage.removeItem(slotKey(+b.dataset.del)); } catch (e) { } buildTitle(); } else { b.dataset.armed = 1; b.textContent = '지우기?'; } });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { try { localStorage.removeItem(slotKey(+b.dataset.del)); } catch (e) { } Cloud.markDeleted(+b.dataset.del); buildTitle(); } else { b.dataset.armed = 1; b.textContent = '지우기?'; } });
   const free = saves.findIndex(s => !s);
   $('startBtn').textContent = free >= 0 ? `새로운 여정 (슬롯 ${free + 1})` : '슬롯이 가득 찼다 — 하나를 지워라';
+  renderAcct();
   $('record').textContent = rec.wins ? `귀환 ${rec.wins}회 · 최단 ${rec.fastest}일` : rec.bestDay ? `최장 생존 ${rec.bestDay}일` : '';
   $('startBtn').onclick = () => {
     initAudio();
@@ -1611,6 +1707,10 @@ function frame(now) {
     acc += dt;
     let n = 0; while (acc >= STEP && n < 5) { step(STEP); acc -= STEP; n++; }
     if (n === 5) acc = 0;
+    // 자동 저장 (45초마다, 살아 있고 결전 중이 아닐 때)
+    G.autoT = (G.autoT || 0) + dt;
+    if (G.autoT > 45 && G.respawnT < 0 && !G.finale) { G.autoT = 0; writeSave(); }
+    G.petHudT = (G.petHudT || 0) - dt; if (G.petHudT <= 0) { G.petHudT = 0.5; renderPets(); }
     player.updateAnim(dt, { sprint: player.sprinting, hasAmmo: !!bestArrow() });
     updateCamera(dt);
     fx.update(dt, innerWidth, innerHeight);
@@ -1682,6 +1782,7 @@ G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos)
   builds.addPlace('fire', 0, 0, H(0, 0), { fuel: 100 });
   G.state = 'title';
   buildTitle();
+  if (Cloud.loggedIn()) Cloud.sync().then(ch => { if (G.state === 'title') buildTitle(); });
   // 셰이더 미리 컴파일
   renderer.compile(scene, camera);
   $('load').classList.add('hide'); $('title').classList.remove('hide');
