@@ -55,7 +55,7 @@ const TEX = {};
 const glowSprite = (col, s) => { const t = TEX[col] || (TEX[col] = glowTex(col)); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); sp.scale.setScalar(s); return sp; };
 function label(text, col = '#fff') {
   const c = document.createElement('canvas'); c.width = 256; c.height = 48; const x = c.getContext('2d');
-  x.font = '700 26px Galmuri11, "Noto Sans KR", sans-serif'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = 'rgba(0,0,0,.85)'; x.strokeText(text, 128, 34); x.fillStyle = col; x.fillText(text, 128, 34);
+  x.font = '700 26px Pretendard, "Noto Sans KR", sans-serif'; x.textAlign = 'center'; x.lineWidth = 6; x.strokeStyle = 'rgba(0,0,0,.85)'; x.strokeText(text, 128, 34); x.fillStyle = col; x.fillText(text, 128, 34);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false, transparent: true })); sp.scale.set(2.4, 0.45, 1); return sp;
 }
 function runeTex(sym, col) {

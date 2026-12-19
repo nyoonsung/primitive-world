@@ -1473,7 +1473,7 @@ function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
   ctx.fillStyle = '#d8b080';
   for (const sp of builds.pieces.values()) if (sp.kind === 'floor' || sp.kind === 'ramp') ctx.fillRect(X(sp.cx * CELL), Z(sp.cz * CELL), Math.max(2, CELL * scale), Math.max(2, CELL * scale));
   for (const pl of builds.places) { ctx.fillStyle = pl.kind === 'fire' ? (pl.lit ? '#ffa040' : '#6a5040') : pl.kind === 'bed' ? '#7ac8ff' : pl.kind === 'totem' ? '#80e0ff' : pl.kind === 'beacon' ? '#ff6020' : '#c8a070'; ctx.beginPath(); ctx.arc(X(pl.x), Z(pl.z), full ? 4 : 2.6, 0, 7); ctx.fill(); }
-  ctx.font = '12px Galmuri11, Noto Sans KR'; ctx.textAlign = 'center';
+  ctx.font = '600 12px Pretendard, Noto Sans KR'; ctx.textAlign = 'center';
   for (const [x, z, c, n] of mapPOI()) { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(x), Z(z), full ? 7 : 4, 0, 7); ctx.stroke(); if (full) { ctx.fillStyle = '#fff'; ctx.fillText(n, X(x), Z(z) - 11); } }
   Ev.drawMap(ctx, X, Z, full);
   const t = questTarget(); if (t) { ctx.fillStyle = '#ffb060'; ctx.save(); ctx.translate(X(t.x), Z(t.z)); ctx.rotate(Math.PI / 4); ctx.fillRect(-4, -4, 8, 8); ctx.restore(); }
@@ -1489,7 +1489,7 @@ function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
 }
 function drawMap() {
   if (!mapBg) buildMapBg();
-  mctx.clearRect(0, 0, 160, 160); mctx.save(); mctx.beginPath(); mctx.rect(0, 0, 160, 160); mctx.clip();
+  mctx.clearRect(0, 0, 160, 160); mctx.save(); mctx.beginPath(); mctx.roundRect ? mctx.roundRect(0, 0, 160, 160, 8) : mctx.rect(0, 0, 160, 160); mctx.clip();
   mctx.fillStyle = '#1e5a78'; mctx.fillRect(0, 0, 160, 160);
   drawMapLayer(mctx, player.pos.x, player.pos.z, 160 / 150, 160, 160, false);
   mctx.restore();
@@ -1640,7 +1640,7 @@ function renderAcct() {
   const c = Cloud.cloud;
   if (c.name) {
     const st = c.status === 'sync' ? '동기화 중…' : c.status === 'err' ? '<span style="color:#ff8a6a">서버에 닿지 않음 — 로컬에 저장 중</span>' : c.lastSync ? '클라우드 저장 켜짐 ✓' : '클라우드 저장 켜짐';
-    el.innerHTML = `<div class="acct-row"><span>⛺ <b>${esc(c.name)}</b> · ${st}</span><button class="btn" id="acOut" style="min-height:34px;padding:6px 12px">로그아웃</button></div>`;
+    el.innerHTML = `<div class="acct-row"><span><b>${esc(c.name)}</b> · ${st}</span><button class="btn" id="acOut" style="min-height:34px;padding:6px 12px">로그아웃</button></div>`;
     $('acOut').onclick = async () => { await Cloud.logout(); renderAcct(); };
     return;
   }

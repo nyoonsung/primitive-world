@@ -7,7 +7,8 @@
 <meta name="claude:search" content="원시의 경계는 브라우저에서 바로 하는 3D 원시 오픈월드 생존·건축 게임이다. 원시인이나 여전사로 섬에서 나무·돌·섬유를 모아 몽둥이, 돌창, 활, 흑요석 단검을 만들고 벽과 지붕을 올려 집을 짓는다. 늑대·곰·검치호를 상대하며 8장의 여정을 거쳐 언덕 정상에 봉화를 올리면 엔딩을 본다. 마인크래프트와 포트나이트를 섞은 듯한 서바이벌 크래프팅 게임.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
 :root{--panel:rgba(26,19,13,.78);--line:rgba(255,222,180,.16);--ink:#f3e6d0;--dim:#bba98e;--ember:#ff8a3d;--hp:#e0473a;--st:#e6c648;--hu:#d98b3a;--wa:#57c0e6;--good:#8fd66a}
 *{box-sizing:border-box;min-width:0}
@@ -261,45 +262,46 @@ button{font:inherit;color:inherit;cursor:pointer}
 #rot{position:fixed;inset:0;z-index:60;display:none;place-items:center;text-align:center;background:#120d09;color:#ffdcae;font-size:20px;padding:30px}
 @media (pointer:coarse) and (orientation:portrait){#rot{display:grid}}
 
-/* ===== 픽셀 UI (마인크래프트식: 각진 패널·입체 베벨·픽셀 글꼴) ===== */
-@font-face{font-family:Galmuri11;src:url(fonts/Galmuri11.woff2) format('woff2');font-display:swap}
-@font-face{font-family:Galmuri11;font-weight:700;src:url(fonts/Galmuri11-Bold.woff2) format('woff2');font-display:swap}
-@font-face{font-family:Galmuri14;src:url(fonts/Galmuri14.woff2) format('woff2');font-display:swap}
-:root{--px-bg:rgba(22,22,24,.88);--px-hi:rgba(255,255,255,.16);--px-lo:rgba(0,0,0,.55);--line:#000;--panel:rgba(22,22,24,.88)}
-html,body,button,input{font-family:Galmuri11,'Noto Sans KR',sans-serif!important;-webkit-font-smoothing:none;font-smooth:never}
-.disp,#title .logo h1,.toast.big,.sheet h2{font-family:Galmuri14,Galmuri11,sans-serif!important;letter-spacing:0!important;font-weight:400!important}
-*{border-radius:0!important}
-#joy,#joy i,.tb{border-radius:50%!important}
-.pnl,#stats,#clock,#obj,#petbox,#mapbox,#fire,#inv,#zone,#tip,#prompt,.toast,#boss,.sheet,.card,.mode,.rc,.perk,.res div,#slots>div,.keys div{
-  background:var(--px-bg)!important;border:2px solid #000!important;box-shadow:inset 2px 2px 0 var(--px-hi),inset -2px -2px 0 var(--px-lo)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-.sheet{background:#2b2b2e!important;box-shadow:inset 3px 3px 0 #555,inset -3px -3px 0 #151515,0 0 0 2px #000,0 12px 0 rgba(0,0,0,.35)!important}
-.modal{background:rgba(0,0,0,.55)!important;backdrop-filter:none!important}
-.sheet h2{color:#fff;text-shadow:2px 2px 0 #3a3a3a}
-.pnl b,.sheet b,.toast,#prompt,#clock .d,.card b,.go,.btn{text-shadow:2px 2px 0 rgba(0,0,0,.55)}
-.btn,.small-links button,.rc button,.tog .btn,#acct .btn{background:#6e6e72!important;color:#fff!important;border:2px solid #000!important;
-  box-shadow:inset 2px 2px 0 #a9a9ad,inset -2px -3px 0 #3d3d40!important;padding:9px 16px;min-height:40px;font-size:14px;cursor:pointer}
-.btn:hover,.rc button:hover{background:#7f8ac2!important;box-shadow:inset 2px 2px 0 #b8c0f0,inset -2px -3px 0 #4a5280!important}
-.btn:active{box-shadow:inset -2px -2px 0 #a9a9ad,inset 2px 3px 0 #3d3d40!important}
-.btn.pri,.rc button:not(:disabled){background:#3d8b2a!important;box-shadow:inset 2px 2px 0 #74c457,inset -2px -3px 0 #234f18!important}
-.btn.pri:hover{background:#4aa034!important}
-.btn:disabled,.rc button:disabled{background:#3a3a3c!important;color:#8a8a8a!important;box-shadow:inset 2px 2px 0 #4c4c4e,inset -2px -3px 0 #232325!important;text-shadow:none}
-.go{background:#3d8b2a!important;border:3px solid #000!important;box-shadow:inset 3px 3px 0 #74c457,inset -3px -4px 0 #234f18!important;color:#fff!important;font-family:Galmuri14,Galmuri11!important}
-.go:hover{background:#4aa034!important}
-.slot,.it{background:#2a2a2c!important;border:2px solid!important;border-color:#121214 #5c5c60 #5c5c60 #121214!important;box-shadow:none!important}
-.slot.on{border-color:#fff!important;outline:2px solid #000;box-shadow:inset 0 0 0 2px #000!important}
-.bar,.bar .t{border-radius:0!important}.bar .t{border:2px solid #000;background:#111!important}.bar .t i{border-radius:0!important;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25),inset 0 2px 0 rgba(255,255,255,.25)}
-#clock .pr,#fire .t{border:2px solid #000;background:#111!important}
-.toast{color:#fff;font-size:14px;padding:8px 14px}.toast.warn{color:#ffd46a}.toast.good{color:#9cf07a}.toast.big{color:#ffe9b0;font-size:19px}
-#prompt kbd,.kb,.slot .k,.keys kbd{background:#e8e8e8!important;color:#202020!important;border:2px solid #000!important;box-shadow:inset -2px -2px 0 #9a9a9a!important;text-shadow:none!important}
-#title .logo h1{color:#ffe9b0;text-shadow:4px 4px 0 #3a1a08,0 0 24px rgba(255,140,40,.35)!important}
-.card.on,.mode.on{border-color:#fff!important;box-shadow:inset 2px 2px 0 var(--px-hi),inset -2px -2px 0 var(--px-lo),0 0 0 2px #000!important}
-.acct-form input,input{background:#000!important;border:2px solid #a0a0a0!important;color:#fff!important;padding:9px 10px!important;outline:none}
-.acct-form input:focus,input:focus{border-color:#fff!important}
-#mini{border-radius:0!important;border:2px solid #000}
-.sheet h3{font-size:15px;margin:14px 0 6px;color:#ffe9b0;font-weight:400;text-shadow:2px 2px 0 #3a2a10}
-.jbody p{margin:6px 0;line-height:1.6}
-.sheet .row svg,.sheet button svg,.sheet .ic svg{width:20px!important;height:20px!important;vertical-align:-4px;margin-right:3px;display:inline-block}
-#vig{opacity:.55}
+/* ===== 정돈된 UI: 흙빛 어둠 + 얇은 선 + 호박색 포인트 하나 ===== */
+:root{--ui-bg:rgba(20,17,14,.78);--ui-bg2:rgba(28,24,20,.96);--ui-ln:rgba(255,238,214,.10);--ui-ln2:rgba(255,238,214,.18);--ui-tx:#efe7dc;--ui-dim:#a69d91;--ui-acc:#e7a25c;--ui-acc2:#f3b878;--ui-good:#a5d68a;--ui-warn:#f0b866;--dim:var(--ui-dim);--line:var(--ui-ln);--panel:var(--ui-bg)}
+html,body,button,input{font-family:Pretendard,'Pretendard Variable','Noto Sans KR',system-ui,sans-serif!important;letter-spacing:-.01em;color:var(--ui-tx)}
+.disp,#title .logo h1,.toast.big,.sheet h2{font-family:Pretendard,'Pretendard Variable','Noto Sans KR',sans-serif!important;font-weight:800!important;letter-spacing:-.02em!important}
+.pnl,#stats,#clock,#obj,#petbox,#mapbox,#inv,#zone,#tip,.toast,#boss{background:var(--ui-bg)!important;border:1px solid var(--ui-ln)!important;border-radius:8px!important;box-shadow:0 6px 20px rgba(0,0,0,.28)!important;backdrop-filter:blur(6px)!important;-webkit-backdrop-filter:blur(6px)!important}
+.pnl b,#clock .d{color:#fff}
+#prompt{background:rgba(20,17,14,.82)!important;border:1px solid var(--ui-ln2)!important;border-radius:8px!important;box-shadow:none!important}
+.modal{background:rgba(8,6,4,.55)!important;backdrop-filter:blur(3px)!important}
+.sheet{background:var(--ui-bg2)!important;border:1px solid var(--ui-ln)!important;border-radius:14px!important;box-shadow:0 24px 60px rgba(0,0,0,.5)!important}
+.sheet h2{font-size:22px;color:#fff}
+.sheet h3{font-size:13px;margin:16px 0 6px;color:var(--ui-acc2);font-weight:700;letter-spacing:.02em}
+.sheet .sub,.sub{color:var(--ui-dim)!important}
+.card,.mode,.rc,.perk,.res div,#slots>div,.keys div{background:rgba(255,255,255,.035)!important;border:1px solid var(--ui-ln)!important;border-radius:10px!important;box-shadow:none!important}
+.card:hover,.rc:hover{border-color:var(--ui-ln2)!important}
+.card.on,.mode.on{border-color:var(--ui-acc)!important;background:rgba(231,162,92,.08)!important}
+.btn,.small-links button,.rc button,#acct .btn{background:rgba(255,255,255,.06)!important;color:var(--ui-tx)!important;border:1px solid var(--ui-ln2)!important;border-radius:8px!important;box-shadow:none!important;padding:9px 16px;min-height:40px;font-size:14px;font-weight:600;transition:background .12s,border-color .12s}
+.btn:hover,.rc button:hover:not(:disabled){background:rgba(255,255,255,.11)!important;border-color:rgba(255,238,214,.3)!important}
+.btn.pri,.rc button:not(:disabled){background:var(--ui-acc)!important;border-color:var(--ui-acc)!important;color:#1f140a!important}
+.btn.pri:hover,.rc button:not(:disabled):hover{background:var(--ui-acc2)!important;border-color:var(--ui-acc2)!important}
+.btn:disabled,.rc button:disabled{opacity:.4;cursor:default}
+.small-links button{background:none!important;border:0!important;min-height:0;padding:4px 0;color:var(--ui-dim)!important;text-decoration:underline;text-underline-offset:3px}
+.go{background:var(--ui-acc)!important;color:#1f140a!important;border:0!important;border-radius:10px!important;box-shadow:0 8px 24px rgba(231,162,92,.25)!important;font-weight:800!important;letter-spacing:-.01em}
+.go:hover{background:var(--ui-acc2)!important}
+.slot{background:rgba(10,8,6,.55)!important;border:1px solid var(--ui-ln)!important;border-radius:8px!important;box-shadow:none!important}
+.slot.on{border-color:var(--ui-acc)!important;box-shadow:inset 0 0 0 1px var(--ui-acc),0 0 14px rgba(231,162,92,.25)!important;background:rgba(231,162,92,.10)!important}
+.it{background:transparent!important;border:0!important}
+.bar .t{height:6px!important;border-radius:3px!important;background:rgba(255,255,255,.08)!important;border:0!important;overflow:hidden}
+.bar .t i{border-radius:3px!important;box-shadow:none!important}
+#clock .pr,#fire .t{border-radius:3px!important;background:rgba(255,255,255,.08)!important;border:0!important}
+.toast{color:var(--ui-tx);font-size:14px;padding:9px 14px 9px 16px;border-left:3px solid var(--ui-ln2)!important;text-shadow:none}
+.toast.warn{border-left-color:var(--ui-warn)!important}.toast.good{border-left-color:var(--ui-good)!important}
+.toast.big{font-size:18px;color:#fff;border-left-color:var(--ui-acc)!important}
+#prompt kbd,.kb,.slot .k,.keys kbd{background:rgba(255,255,255,.12)!important;color:#fff!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:4px!important;box-shadow:none!important;text-shadow:none!important}
+#title .logo h1{color:#fff3e2;text-shadow:0 2px 30px rgba(0,0,0,.45)!important}
+.acct-form input,.sheet input{background:rgba(0,0,0,.35)!important;border:1px solid var(--ui-ln2)!important;border-radius:8px!important;color:#fff!important;padding:10px 12px!important;outline:none}
+.acct-form input:focus,.sheet input:focus{border-color:var(--ui-acc)!important}
+#mini{border-radius:6px!important}
+.jbody p{margin:7px 0;line-height:1.6}
+.sheet .row svg,.sheet button svg,.sheet .ic svg{width:18px!important;height:18px!important;vertical-align:-4px;margin-right:3px;display:inline-block}
+.petrow svg{width:22px!important;height:22px!important}
 </style>
 <div id="rot"><div><div class="disp" style="font-size:34px;margin-bottom:10px">원시의 경계</div>휴대폰을 가로로 돌려 주세요</div></div>
 <script src="game.js"></script>
