@@ -23,7 +23,7 @@ async function pbkdf2(pw, salt) {
 const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
 function safeEq(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
 async function gzip(text) { return new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); }
-async function gunzip(buf) { return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
+async function gunzip(buf) { if (!(buf instanceof ArrayBuffer) && !ArrayBuffer.isView(buf)) buf = new Uint8Array(buf); return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
 
 const NAME_RE = /^[가-힣a-zA-Z0-9_]{2,16}$/;
 
@@ -89,7 +89,7 @@ async function api(req, env, path) {
     if (!d || typeof d !== 'object') return err('저장 형식 오류');
     const now = Date.now();
     await env.DB.prepare('INSERT INTO saves (user_id, data, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated = excluded.updated')
-      .bind(me.id, await gzip(text), now).run();
+      .bind(me.id, new Uint8Array(await gzip(text)), now).run();
     return json({ ok: true, updated: now });
   }
   return err('없는 주소', 404);
