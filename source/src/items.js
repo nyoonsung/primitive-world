@@ -15,6 +15,11 @@ const arrow = (c) => sv(`<path d="M4 20L19 5" stroke="#c8a070" stroke-width="2"/
 export const BRONZE = 0xc8853e, IRON = 0x9aa3ad;
 
 export const ICON = Object.assign({}, BASE_ICON, {
+  spirit_dust: sv('<circle cx="8" cy="9" r="2.2" fill="#9fffd0"/><circle cx="15" cy="7" r="1.6" fill="#a0c8ff"/><circle cx="13" cy="15" r="2.6" fill="#c8ffe8"/><circle cx="7" cy="17" r="1.3" fill="#9fffd0"/>'),
+  star_iron: sv('<path d="M5 15l4-9 8 1 3 8-7 5z" fill="#4a3a6a"/><path d="M9 6l4 6 4-5M5 15l8-3 7 3" stroke="#b090ff" stroke-width="1.2" fill="none"/>'),
+  relic: sv('<rect x="6" y="3" width="12" height="18" rx="1" fill="#8c877c"/><path d="M9 7l3 3 3-3M9 12h6M9 16l3-2 3 2" stroke="#6ff0ff" stroke-width="1.4" fill="none"/>'),
+  pet_treat: sv('<circle cx="12" cy="13" r="7" fill="#e8b860"/><circle cx="9.5" cy="11" r="1.3" fill="#9fffd0"/><circle cx="14" cy="14" r="1.3" fill="#a0c8ff"/><circle cx="11" cy="16" r="1" fill="#9fffd0"/>'),
+  star_charm: sv('<path d="M12 2v4" stroke="#c8a070" stroke-width="1.5"/><path d="M12 6l2 5 5 .5-4 3.5 1.5 5-4.5-3-4.5 3 1.5-5-4-3.5 5-.5z" fill="#c8b0ff" stroke="#6a50a0"/>'),
   pet_wolf: sv('<circle cx="12" cy="12" r="10" fill="#9fd8ff" opacity=".22"/><path d="M5 17l2-9 3 3h4l3-3 2 9-7 3z" fill="#d8ecff"/><circle cx="10" cy="14" r="1" fill="#2a4a6a"/><circle cx="14" cy="14" r="1" fill="#2a4a6a"/>'),
   pet_deer: sv('<circle cx="12" cy="12" r="10" fill="#a8ffb8" opacity=".22"/><path d="M8 4l1 4M6 6l3 2M16 4l-1 4M18 6l-3 2" stroke="#c8a070" stroke-width="1.5"/><path d="M8 10h8l-1 8-3 2-3-2z" fill="#c8f0b0"/><circle cx="10.5" cy="13" r=".9" fill="#2a4a2a"/><circle cx="13.5" cy="13" r=".9" fill="#2a4a2a"/>'),
   pet_boar: sv('<circle cx="12" cy="12" r="10" fill="#ffb26a" opacity=".22"/><ellipse cx="12" cy="13" rx="7" ry="6" fill="#e8c8a0"/><ellipse cx="12" cy="15" rx="3" ry="2" fill="#c89878"/><path d="M8 16l-1 2M16 16l1 2" stroke="#fff" stroke-width="1.4"/><circle cx="9.5" cy="11" r=".9" fill="#3a2a1a"/><circle cx="14.5" cy="11" r=".9" fill="#3a2a1a"/>'),
@@ -66,6 +71,7 @@ export const ITEMS = {
   obsidian: '흑요석', arrow: '돌화살', claw: '곰 발톱', poultice: '약초 찜질',
   clay: '점토', coal: '석탄', copper_ore: '구리 광석', tin_ore: '주석 광석', iron_ore: '철광석', charcoal: '숯',
   copper_ingot: '구리 주괴', tin_ingot: '주석 주괴', bronze_ingot: '청동 주괴', iron_ingot: '철 주괴',
+  star_iron: '별철', spirit_dust: '정령 가루', relic: '고대 유물', pet_treat: '정령 과자', star_charm: '별빛 부적',
   plank: '판자', rope: '밧줄', brick: '벽돌', leather: '무두질 가죽', bone: '뼈', feather: '깃털',
   mushroom: '버섯', seed: '밀 씨앗', wheat: '밀', flour: '밀가루', bread: '빵', jerky: '육포', stew: '고기 스튜', soup: '버섯 수프',
   potion: '치유 물약', salve: '상처 연고', bronze_arrow: '청동 화살', iron_arrow: '철 화살',
@@ -77,6 +83,7 @@ export const INV_GROUPS = [
   ['광물', ['coal', 'charcoal', 'copper_ore', 'tin_ore', 'iron_ore', 'obsidian', 'copper_ingot', 'tin_ingot', 'bronze_ingot', 'iron_ingot']],
   ['음식·약', ['berry', 'mushroom', 'cooked', 'jerky', 'bread', 'stew', 'soup', 'herb', 'poultice', 'salve', 'potion', 'seed', 'wheat', 'flour']],
   ['탄환', ['arrow', 'bronze_arrow', 'iron_arrow']],
+  ['신비', ['spirit_dust', 'star_iron', 'relic', 'pet_treat', 'star_charm']],
 ];
 // HUD 빠른 표시용
 export const INV_QUICK = ['wood', 'stone', 'fiber', 'plank', 'hide', 'coal', 'copper_ore', 'tin_ore', 'iron_ore', 'bronze_ingot', 'iron_ingot', 'meat'];
@@ -215,6 +222,8 @@ export const RECIPES = [
   R('pet_wolf', '달빛 늑대 부르기', 'bench', { fang: 3, hide: 2, berry: 4 }, 'pet:wolf', '정령', '정령 늑대가 곁에 온다. "여기서 일해"라고 하면 근처의 나무·섬유·깃털을 천천히 모아 상자에 넣는다.', { icon: 'pet_wolf' }),
   R('pet_deer', '이끼 사슴 부르기', 'bench', { herb: 4, berry: 6, rope: 2 }, 'pet:deer', '정령', '정령 사슴이 열매·약초·버섯·섬유를 모아 온다.', { icon: 'pet_deer' }),
   R('pet_boar', '바위 멧돼지 부르기', 'bench', { cooked: 3, stone: 15, hide: 3, rope: 2 }, 'pet:boar', '정령', '정령 멧돼지가 돌·점토·구리·주석·석탄을 파낸다. (화로를 지은 뒤)', { icon: 'pet_boar', need: 'furnace' }),
+  R('pet_treat', '정령 과자', 'bench', { spirit_dust: 2, berry: 3 }, { pet_treat: 1 }, '정령', '펫에게 주면 기력이 가득 차고 경험치를 크게 얻는다.', { icon: 'pet_treat', multi: true }),
+  R('star_charm', '별빛 부적', 'bench', { star_iron: 3, spirit_dust: 2, rope: 1 }, { star_charm: 1 }, '정령', '하늘의 쇠로 만든 부적. 지니면 최대 체력이 영구히 20 늘어난다 (한 번만).', { icon: 'star_charm' }),
   R('sail', '돛', 'tanner', { leather: 8, rope: 6, eagle_plume: 1 }, { sail: 1 }, '여정', '큰 카누에 달 돛.', { icon: 'sail' }),
 ];
 ITEMS.sail = '돛'; ITEMS.bark = '나무껍질';

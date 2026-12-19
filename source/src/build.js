@@ -528,7 +528,7 @@ export class Builds {
     for (const pl of this.places) {
       if (pl.kind === 'fire') { pl.update(dt, this.time, night, Math.hypot(pl.x - P.x, pl.z - P.z) < 60 ? this.g.fx : null); if (pl.lit) lightsrc.push({ x: pl.x, y: pl.y + 1.4, z: pl.z, i: pl.strength * (22 + night * 45), d: 10 + pl.R * 1.6 }); }
       else if (pl.kind === 'torch') { pl.flame.scale.setScalar(0.4 + Math.random() * 0.1); lightsrc.push({ x: pl.x, y: pl.y + 2.0, z: pl.z, i: 6 + night * 20, d: 14 }); }
-      else if (pl.kind === 'farm' && pl.grow >= 0) { pl.grow = Math.min(1, pl.grow + dt / this.g.DAY / 1.5); pl.crop.visible = true; pl.crop.scale.set(1, 0.3 + pl.grow * 1.6, 1); pl.crop.children.forEach(c => c.material.color.setHSL(0.25 - pl.grow * 0.12, 0.55, 0.35 + pl.grow * 0.15)); }
+      else if (pl.kind === 'farm' && pl.grow >= 0) { pl.grow = Math.min(1, pl.grow + dt * (this.g.growMul || 1) / this.g.DAY / 1.5); pl.crop.visible = true; pl.crop.scale.set(1, 0.3 + pl.grow * 1.6, 1); pl.crop.children.forEach(c => c.material.color.setHSL(0.25 - pl.grow * 0.12, 0.55, 0.35 + pl.grow * 0.15)); }
       else if (pl.kind === 'totem') { pl.gem.rotation.y += dt * 1.5; pl.gem.position.y = 3.5 + Math.sin(this.time * 2) * 0.12; }
       else if (pl.kind === 'beacon' && pl.update) { pl.update(dt, this.time); if (pl.lit) lightsrc.push({ x: pl.x, y: pl.y + 5, z: pl.z, i: 120, d: 60, pri: 1 }); }
     }

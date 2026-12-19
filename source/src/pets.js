@@ -12,7 +12,7 @@ export const PETS = {
   boar: { name: '바위 멧돼지', type: 'boar', scale: 0.85, glow: 0xffb26a, tint: 0xe8c8a0, desc: '돌·점토·구리·주석·석탄을 파낸다',
     nodes: { stone: { stone: 2 }, clay: { clay: 2 }, copper: { copper_ore: 1 }, tin: { tin_ore: 1 }, coal: { coal: 1 } } },
 };
-export const PET_FOOD = { stew: 60, bread: 45, cooked: 40, soup: 40, jerky: 30, meat: 22, mushroom: 12, berry: 10 };
+export const PET_FOOD = { pet_treat: 100, stew: 60, bread: 45, cooked: 40, soup: 40, jerky: 30, meat: 22, mushroom: 12, berry: 10 };
 const WORK_R = 22;          // 일하는 반경 (m)
 const CHEST_R = 32;         // 이 안의 상자에 넣는다
 const MAX_LV = 6;
@@ -33,6 +33,7 @@ export class Pet extends Enemy {
     this.petName = data.name || P.name;
     this.lv = data.lv || 1; this.xp = data.xp || 0; this.energy = data.energy ?? 100;
     this.mode = data.mode || 'follow'; this.bag = data.bag || {};
+    this.awayUntil = data.awayUntil || 0; if (this.mode === 'away') this.root.visible = false;
     this.anchor = data.anchor ? new THREE.Vector3(data.anchor[0], 0, data.anchor[1]) : new THREE.Vector3(x, 0, z);
     this.job = 'seek'; this.jt = 0; this.node = null; this.chest = null; this.say = '';
     // 정령의 빛: 등 위에 떠 있는 빛 덩어리 + 몸에 은은한 빛
@@ -43,12 +44,13 @@ export class Pet extends Enemy {
   }
   get cap() { return 6 + this.lv * 2; }
   get bagN() { let n = 0; for (const k in this.bag) n += this.bag[k]; return n; }
-  get workTime() { return 11 * (1 - 0.07 * (this.lv - 1)); }    // 한 번 캐는 데 걸리는 시간 (초)
+  get workTime() { return 11 * (1 - 0.07 * (this.lv - 1)) * (this.g.festival ? 0.5 : 1) * (this.g.flags?.ancient ? 0.85 : 1); }    // 한 번 캐는 데 걸리는 시간 (초)
   serialize() {
     return { kind: this.kind, name: this.petName, lv: this.lv, xp: this.xp, energy: Math.round(this.energy), mode: this.mode, bag: this.bag,
-      anchor: [this.anchor.x, this.anchor.z], pos: [this.pos.x, this.pos.z] };
+      anchor: [this.anchor.x, this.anchor.z], pos: [this.pos.x, this.pos.z], awayUntil: this.awayUntil };
   }
   status() {
+    if (this.mode === 'away') return '원정 중';
     if (this.energy <= 0) return '지쳐서 잠듦 — 먹이를 줘라';
     if (this.mode === 'follow') return '따라다니는 중';
     if (this.job === 'full') return '가방이 가득 참 — 받아 가라';
@@ -91,6 +93,7 @@ export class Pet extends Enemy {
     return false;
   }
   update(dt) {
+    if (this.mode === 'away') { this.root.visible = false; return; }
     const g = this.g, P = g.player.pos, c = this.c;
     this.ph += dt * (this.moving > 0.1 ? this.moving * 1.6 : 1);
     this.moving = 0; this.dig = Math.max(0, (this.dig || 0) - dt);
@@ -179,6 +182,6 @@ export class Pet extends Enemy {
     }
   }
   takeBag(inv) { const got = this.bag; for (const k in got) inv[k] = (inv[k] || 0) + got[k]; this.bag = {}; if (this.job === 'full') this.job = 'seek'; return got; }
-  feed(k) { const v = PET_FOOD[k] || 0; const was = this.energy; this.energy = Math.min(100, this.energy + v); return this.energy - was; }
+  feed(k) { if (k === 'pet_treat') this.gainXp(25); const v = PET_FOOD[k] || 0; const was = this.energy; this.energy = Math.min(100, this.energy + v); return this.energy - was; }
   dispose() { this.releaseNode(); super.dispose(); this.wisp.material.dispose(); this.halo.material.dispose(); }
 }

@@ -21,6 +21,7 @@ import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFF
 import { QUESTS, ACTS, BEACON_COST, CANOE_COST } from './quests.js';
 import * as Cloud from './cloud.js';
 import { Pet, PETS, PET_FOOD } from './pets.js';
+import { Ev } from './events.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -175,6 +176,8 @@ function setupWorld() {
   G.world = world;
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds;
+  Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
+    player: () => player, openSheet: (html, m) => { G.modal = m || 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); const c = $('closeM'); if (c) c.onclick = closeModal; } });
   G.ambient = new Ambient(scene, world.time.u);
   // 바닥을 깐 곳엔 풀이 뚫고 올라오지 않게
   world.grassBlock = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); return builds.pieces.has(`c:${cx}:${cz}:0`) || builds.pieces.has(`r:${cx}:${cz}:0`); };
@@ -265,6 +268,7 @@ function freshStats() {
 function resetRun() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
   for (const p of G.pets || []) p.dispose(); G.pets = [];
+  Ev.clear();
   for (const it of G.items) scene.remove(it.mesh); G.items = [];
   for (const p of G.projs) scene.remove(p.mesh); G.projs = [];
   for (const sp of [...builds.pieces.values()]) builds.removePiece(sp);
@@ -289,7 +293,7 @@ function startGame(charId, save) {
   G.buildMode = false; G.buildSlot = 0; G.buildMat = 'wood'; G.nightSpawnT = 0; G.lavaT = 0;
   G.respawnT = -1; G.sleepFade = 0; G.benchEver = false; G.questDone = -1;
   builds.addPlace('fire', 0, 0, H(0, 0), { fuel: 100 });
-  if (save) loadSave(save);
+  if (save) loadSave(save); else Ev.reset();
   player.pos.set(G.spawn.x, G.spawn.y ?? H(G.spawn.x, G.spawn.z), G.spawn.z);
   if (save && save.pos) player.pos.set(save.pos[0], save.pos[1], save.pos[2]);
   player.setWeapon(G.tools[G.weaponPref] ? G.weaponPref : 'fist'); if (G.armor) player.setArmor(G.armor);
@@ -312,7 +316,7 @@ function writeSave() {
     v: 3, char: G.charId, clock: G.clock, day: G.day, inv: G.inv, tools: G.tools, hotbar: G.hotbar, offs: G.offs, armors: G.armors, armor: G.armor, kits: G.kits, flags: G.flags, quest: G.quest, stats: G.stats,
     hp: G.hp, hunger: G.hunger, warm: G.warm, spawn: G.spawn, bossDead: G.bossDead, benchEver: G.benchEver, weaponPref: player.item, offhand: player.offItem,
     pos: [player.pos.x, player.pos.y, player.pos.z], builds: builds.serialize(), beacon: G.beacon ? { hp: G.beacon.hp } : null, canoe: G.canoe, won: G.won,
-    pets: (G.pets || []).map(p => p.serialize()),
+    pets: (G.pets || []).map(p => p.serialize()), ev: Ev.serialize(),
   };
   try { d.savedAt = Date.now(); localStorage.setItem(slotKey(G.slot), JSON.stringify(d)); Cloud.pushSoon(); return true; } catch (e) { return false; }
 }
@@ -326,6 +330,7 @@ function loadSave(d) {
   if (!builds.places.some(p => p.kind === 'fire' && Math.hypot(p.x, p.z) < 3)) builds.addPlace('fire', 0, 0, H(0, 0), { fuel: 60 });
   if (d.beacon) buildBeacon(true, d.beacon.hp);
   if (d.canoe) buildCanoe();
+  Ev.load(d.ev);
   for (const pd of d.pets || []) { if (!PETS[pd.kind]) continue; const [x, z] = pd.pos || [G.spawn.x, G.spawn.z]; G.pets.push(new Pet(G, pd.kind, x, z, pd)); }
   setTimeout(() => { if (d.offhand && G.offs[d.offhand]) player.setOffhand(d.offhand); }, 0);
 }
@@ -606,6 +611,7 @@ const NODE_NAME = { tree: '나무 베기', stone: '돌 줍기', obsidian: '흑�
 let interactTarget = null;
 function findInteract() {
   const P = player.pos;
+  { const ev = Ev.interact(P); if (ev) return ev; }
   const B = G.beacon;
   if (B && Math.hypot(P.x - B.x, P.z - B.z) < 5) {
     if (B.hp <= 0) return { kind: 'beaconRebuild', label: '봉화대 다시 세우기 (나무10·돌8)' };
@@ -618,7 +624,7 @@ function findInteract() {
     if (G.won) return { kind: 'sail', label: '카누에 올라 바다로 — 귀환' };
     return { kind: 'canoeWait', label: '카누가 기다린다. 봉화를 올리고 마지막 밤을 넘겨라' };
   }
-  { let bp = null, bd = 2.4; for (const p of G.pets) { const d = Math.hypot(p.pos.x - P.x, p.pos.z - P.z); if (d < bd) { bd = d; bp = p; } }
+  { let bp = null, bd = 2.4; for (const p of G.pets) { if (p.mode === 'away') continue; const d = Math.hypot(p.pos.x - P.x, p.pos.z - P.z); if (d < bd) { bd = d; bp = p; } }
     if (bp) return { kind: 'pet', pet: bp, label: `${bp.petName} 돌보기 · ${bp.status()}${bp.bagN ? ' · 가방 ' + bp.bagN : ''}` }; }
   for (const st of ['furnace', 'pot', 'tanner', 'anvil']) { const pl = builds.nearest(st, P.x, P.z, 2.6); if (pl) return { kind: 'station', st, label: `${STATIONS[st]} 사용` }; }
   const chest = builds.nearest('chest', P.x, P.z, 2.4); if (chest) return { kind: 'chest', pl: chest, label: '상자 열기' };
@@ -652,6 +658,7 @@ function interact() {
     case 'station': openCraft(it.st); break;
     case 'chest': openChest(it.pl); break;
     case 'pet': openPet(it.pet); break;
+    case 'ev': it.act(); renderInv(); break;
     case 'plant': if (G.inv.seed > 0) { G.inv.seed--; it.pl.grow = 0; G.stats.planted++; sfx.pick(); toast('씨앗을 심었다. 하루 반이면 여문다.'); renderInv(); } break;
     case 'harvest': it.pl.grow = -1; it.pl.crop.visible = false; addItem('wheat', 4); addItem('seed', 2); sfx.pick(); break;
     case 'totem': openTotems(it.pl); break;
@@ -687,6 +694,7 @@ function finishGather() {
   const n = G.gatherNode; G.gatherNode = null;
   if (!n || n.charges <= 0) return;
   const y = gatherYield(n); if (!y) return;
+  Ev.onGather(n, y);
   world.harvest(n);
   for (const k in y) addItem(k, y[k]);
   if (n.type === 'fiber' && Math.random() < 0.3) addItem('seed', 1);
@@ -862,15 +870,15 @@ function nightSpawns(dt) {
 // ---------- 시간 흐름 이벤트
 function phaseEvents(prev, ph) {
   const cross = (t) => prev < t && ph >= t;
-  if (cross(0.5)) toast('해가 기울고 있다. 밤을 보낼 곳을 준비하라.');
+  if (cross(0.5)) { toast('해가 기울고 있다. 밤을 보낼 곳을 준비하라.'); Ev.halfDay(); }
   if (cross(0.3)) populate(false);
   if (cross(0.6)) { toast('황혼 — 곧 맹수들이 사냥을 시작한다', 'warn'); sfx.drum(0.3); }
-  if (cross(0.67)) { toast(`${G.day}번째 밤`, 'big'); sfx.howl(); G.nightSpawnT = 6; }
+  if (cross(0.67)) { toast(`${G.day}번째 밤`, 'big'); sfx.howl(); G.nightSpawnT = 6; Ev.nightStart(); }
   if (ph < prev) { // 새 날
     G.day++;
     if (G.finale && G.beacon && G.beacon.hp > 0) { victory('dawn'); return; }
     for (const e of G.enemies) if (e.raider && !e.dead) { e.state = 'leave'; }
-    toast(`${G.day}일째 아침`, 'big good'); sfx.dawn();
+    toast(`${G.day}일째 아침`, 'big good'); sfx.dawn(); Ev.newDay();
     populate(false);
     writeSave();
   }
@@ -901,6 +909,7 @@ function step(dt) {
     if (pr('Tab') || pr('KeyI')) openCraft();
     if (pr('KeyG')) cycleOffhand();
     if (pr('KeyM')) openMap();
+    if (pr('KeyJ') && !G.modal) Ev.openJournal();
     if (G.buildMode) {
       const SL = buildSlots(), n = SL.length;
       for (let i = 0; i < 9; i++) if (pr('Digit' + (i + 1)) && i < n) { G.buildSlot = i; renderHotbar(); }
@@ -1053,6 +1062,7 @@ function step(dt) {
   const L = world.lava; if (Math.hypot(P.x - L.x, P.z - L.z) < L.r && P.y < L.y + 1.2 && alive) { G.lavaT -= dt; if (G.lavaT <= 0) { G.lavaT = 0.4; G.hurtPlayer(12, null, 0); fx.burst(P.x, P.y + 0.3, P.z, 8, 'spark'); } }
   if (!G.stats.foundLair && Math.hypot(P.x - world.lair.x, P.z - world.lair.z) < 16) { G.stats.foundLair = true; toast('늪 한가운데 돌섬. 물이 이상하게 고요하다…', 'warn'); }
   if (!G.stats.foundPeak && Math.hypot(P.x - world.peak.x, P.z - world.peak.z) < 18) { G.stats.foundPeak = true; toast('설산 정상. 거대한 둥지가 있다.', 'warn'); }
+  if (!nearFire && !sheltered) wr += Ev.warmAdj(true);
   G.warm = clamp(G.warm + wr * dt, 0, 100);
   if (alive) {
     if (G.hunger <= 0) G.hp -= 1.2 * dt;
@@ -1089,8 +1099,9 @@ function step(dt) {
     e.update(dt);
     if ((e.dead && e.deadT > 4) || e.remove) { e.dispose(); G.enemies.splice(i, 1); if (G.boss === e) G.boss = null; }
   }
-  // 정령 짐승
+  // 정령 짐승 · 섬의 사건들
   for (const p of G.pets) p.update(dt);
+  Ev.update(dt);
   // 서로 밀어내기
   const E = G.enemies;
   for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
@@ -1332,7 +1343,7 @@ function closeModal() {
 }
 addEventListener('keydown', (e) => {
   if (!G.modal) return;
-  if (e.code === 'Tab' || e.code === 'Escape' || e.code === 'KeyI' || e.code === 'KeyM') { if (['craft', 'help', 'map', 'chest', 'totem'].includes(G.modal)) { e.preventDefault(); closeModal(); } else if (G.modal === 'pause' && e.code === 'Escape') closeModal(); }
+  if (e.code === 'Tab' || e.code === 'Escape' || e.code === 'KeyI' || e.code === 'KeyM') { if (['craft', 'help', 'map', 'chest', 'totem', 'journal', 'ev', 'pet'].includes(G.modal) && (e.code !== 'KeyI' || G.modal !== 'ev')) { e.preventDefault(); closeModal(); } else if (G.modal === 'pause' && e.code === 'Escape') closeModal(); }
 });
 
 // ---------- 일시정지 / 도움말 / 결과
@@ -1350,12 +1361,13 @@ function openPause() {
   if (G.modal || G.state !== 'play') return;
   G.modal = 'pause'; if (document.pointerLockElement) document.exitPointerLock();
   $('sheet').innerHTML = `<h2 class="disp">잠시 쉬는 중</h2><p class="sub">${G.day}일째 · ${QUESTS[G.quest].title}</p>
-    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pLow">${quality.low ? '고화질로' : '저사양 모드'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
+    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pJour">일지 (J)</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pLow">${quality.low ? '고화질로' : '저사양 모드'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
   $('modal').classList.remove('hide');
   $('pRes').onclick = closeModal;
   $('pSave').onclick = () => { $('pMsg').textContent = writeSave() ? '저장했다. 타이틀에서 이어할 수 있다.' : '이 브라우저에서는 저장할 수 없다.'; };
   $('pHelp').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('closeM').onclick = closeModal; };
   $('pMute').onclick = () => { setMuted(!muted); $('pMute').textContent = muted ? '소리 켜기' : '소리 끄기'; };
+  $('pJour').onclick = () => { closeModal(); Ev.openJournal(); };
   $('pLow').onclick = () => { quality.low = !quality.low; try { localStorage.setItem('primalwild.low', quality.low ? '1' : '0'); } catch (e) { } applyQuality(); $('pLow').textContent = quality.low ? '고화질로' : '저사양 모드'; };
   $('pTitle').onclick = () => { writeSave(); closeModal(); toTitle(); };
 }
@@ -1461,8 +1473,9 @@ function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
   ctx.fillStyle = '#d8b080';
   for (const sp of builds.pieces.values()) if (sp.kind === 'floor' || sp.kind === 'ramp') ctx.fillRect(X(sp.cx * CELL), Z(sp.cz * CELL), Math.max(2, CELL * scale), Math.max(2, CELL * scale));
   for (const pl of builds.places) { ctx.fillStyle = pl.kind === 'fire' ? (pl.lit ? '#ffa040' : '#6a5040') : pl.kind === 'bed' ? '#7ac8ff' : pl.kind === 'totem' ? '#80e0ff' : pl.kind === 'beacon' ? '#ff6020' : '#c8a070'; ctx.beginPath(); ctx.arc(X(pl.x), Z(pl.z), full ? 4 : 2.6, 0, 7); ctx.fill(); }
-  ctx.font = '600 12px Noto Sans KR'; ctx.textAlign = 'center';
+  ctx.font = '12px Galmuri11, Noto Sans KR'; ctx.textAlign = 'center';
   for (const [x, z, c, n] of mapPOI()) { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(x), Z(z), full ? 7 : 4, 0, 7); ctx.stroke(); if (full) { ctx.fillStyle = '#fff'; ctx.fillText(n, X(x), Z(z) - 11); } }
+  Ev.drawMap(ctx, X, Z, full);
   const t = questTarget(); if (t) { ctx.fillStyle = '#ffb060'; ctx.save(); ctx.translate(X(t.x), Z(t.z)); ctx.rotate(Math.PI / 4); ctx.fillRect(-4, -4, 8, 8); ctx.restore(); }
   for (const e of G.enemies) {
     if (e.dead || (!full && Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) > 60)) continue;
@@ -1476,7 +1489,7 @@ function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
 }
 function drawMap() {
   if (!mapBg) buildMapBg();
-  mctx.clearRect(0, 0, 160, 160); mctx.save(); mctx.beginPath(); mctx.arc(80, 80, 80, 0, 7); mctx.clip();
+  mctx.clearRect(0, 0, 160, 160); mctx.save(); mctx.beginPath(); mctx.rect(0, 0, 160, 160); mctx.clip();
   mctx.fillStyle = '#1e5a78'; mctx.fillRect(0, 0, 160, 160);
   drawMapLayer(mctx, player.pos.x, player.pos.z, 160 / 150, 160, 160, false);
   mctx.restore();
@@ -1496,7 +1509,7 @@ const ehpPool = [];
 function updHud(dt) {
   updStats();
   const ph = G.phase, phase = ph < 0.5 ? '낮' : ph < 0.6 ? '늦은 오후' : ph < 0.67 ? '황혼' : ph < 0.97 ? '밤' : '새벽';
-  $('dayT').textContent = `${G.day}일째`;
+  $('dayT').textContent = `${G.day}일째`; { const el = $('seaT'); if (el) el.textContent = Ev.hudLine(); }
   const toNight = ph < 0.67 ? Math.round((0.67 - ph) * DAY) : Math.round((1 - ph) * DAY);
   $('phT').textContent = `${phase} · ${ph < 0.67 ? '밤까지' : '새벽까지'} ${Math.floor(toNight / 60)}:${String(toNight % 60).padStart(2, '0')}`;
   $('phB').style.left = (ph * 100) + '%';
@@ -1581,7 +1594,7 @@ function summonPet(kind) {
 G.onPetEvent = (p, ev, bag) => {
   if (ev === 'level') { toast(`${p.petName} Lv.${p.lv} — 손이 빨라졌다`, 'good'); sfx.level(); }
   else if (ev === 'tired') toast(`${p.petName}이(가) 지쳐 잠들었다. 먹이를 주면 다시 일한다`, 'warn');
-  else if (ev === 'deliver') { const t = Object.entries(bag).map(([k, v]) => `${ITEMS[k]} ${v}`).join(', '); if (Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) < 60) toast(`${p.petName}이(가) 상자에 넣었다: ${t}`); }
+  else if (ev === 'deliver') { Ev.petDelivered(Object.values(bag).reduce((a, b) => a + b, 0)); const t = Object.entries(bag).map(([k, v]) => `${ITEMS[k]} ${v}`).join(', '); if (Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) < 60) toast(`${p.petName}이(가) 상자에 넣었다: ${t}`); }
 };
 function openPet(p) {
   if (G.modal) return;
@@ -1601,13 +1614,15 @@ function openPet(p) {
         <button class="btn pri" id="pWork">여기서 일해</button>
         <button class="btn" id="pFollow">따라와</button>
         <button class="btn" id="pTake" ${p.bagN ? '' : 'disabled'}>가방 받기</button>
+        <button class="btn" id="pExp" ${p.energy >= 50 ? '' : 'disabled'} title="반나절 뒤 희귀 재료·보물 지도를 물어 온다">원정 보내기 (기력 40)</button>
       </div>
       <div style="margin-top:10px;font-size:13px">먹이 주기: ${foods.length ? foods.map(k => `<button class="btn" data-food="${k}" style="padding:6px 10px;min-height:34px">${ICON[k] || ''}${ITEMS[k]} +${PET_FOOD[k]} (${G.inv[k]})</button>`).join(' ') : '<span class="sub">줄 수 있는 음식이 없다 (고기·열매·버섯·요리)</span>'}</div>
       <p class="sub" style="margin-top:10px">일터 반경 32m 안에 나무 상자가 있으면 가방이 찰 때마다 알아서 넣는다.</p>
       <div class="row"><button class="btn" id="closeM">닫기</button></div>`;
     $('pWork').onclick = () => { p.setMode('work', player.pos); toast(`${p.petName}: 이 근처에서 일한다`); closeModal(); };
     $('pFollow').onclick = () => { p.setMode('follow'); toast(`${p.petName}: 따라간다`); closeModal(); };
-    $('pTake').onclick = () => { const got = p.takeBag(G.inv); for (const k in got) G.stats.got[k] = (G.stats.got[k] || 0) + got[k]; renderInv(); checkQuest(); render(); };
+    $('pExp').onclick = () => { if (Ev.sendExpedition(p)) closeModal(); };
+    $('pTake').onclick = () => { const got = p.takeBag(G.inv); let n = 0; for (const k in got) { G.stats.got[k] = (G.stats.got[k] || 0) + got[k]; n += got[k]; } Ev.petDelivered(n); renderInv(); checkQuest(); render(); };
     $('sheet').querySelectorAll('[data-food]').forEach(b => b.onclick = () => { const k = b.dataset.food; if (G.inv[k] > 0 && p.energy < 100) { G.inv[k]--; p.feed(k); sfx.pick(); renderInv(); render(); } });
     $('closeM').onclick = closeModal;
   };
@@ -1716,7 +1731,7 @@ function frame(now) {
     fx.update(dt, innerWidth, innerHeight);
     hudT -= dt; if (hudT <= 0) { hudT = 0.08; updHud(dt); }
     mapT -= dt; if (mapT <= 0) { mapT = 0.25; drawMap(); }
-    G.night = world.updateSky(G.phase, player.pos, dt);
+    G.night = world.updateSky(G.phase, player.pos, dt); Ev.postSky();
     RIM.color.value.setRGB(1, 0.86, 0.66).lerp(new THREE.Color(0.55, 0.7, 1.0), G.night); RIM.strength.value = 0.3 - G.night * 0.16 + (world.skyU.golden.value || 0) * 0.25; RIM.color.value.lerp(new THREE.Color(1, 0.6, 0.35), (world.skyU.golden.value || 0) * 0.6);
     const nearestFire = builds.places.filter(p => p.kind === 'fire' && p.lit).reduce((m, p) => Math.min(m, Math.hypot(p.x - player.pos.x, p.z - player.pos.z)), 99);
     setAmbience(clamp(1 - nearestFire / 14, 0, 1), 0.04 + G.night * 0.05);
@@ -1769,6 +1784,7 @@ function dbgPlace(kind, a) {
   else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
   checkBed(); return 'ok';
 }
+G.Ev = Ev;
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
