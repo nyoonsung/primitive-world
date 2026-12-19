@@ -254,6 +254,30 @@ const A_ORDER = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoul
   'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase'];
 const A_UPPER = new Set(['Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand']);
 const A_STRIDE = new Set(['LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm']);
+
+// 각도만 k배 (축은 그대로, 굽힘 방향이 뒤집히지 않음)
+function scaleAng(q, k, out) {
+  let x = q.x, y = q.y, z = q.z, w = q.w; if (w < 0) { x = -x; y = -y; z = -z; w = -w; }
+  const a = 2 * Math.acos(Math.min(1, w)), s = Math.sin(a / 2);
+  if (s < 1e-5) return out.set(0, 0, 0, 1);
+  const na = a * k, ns = Math.sin(na / 2) / s; return out.set(x * ns, y * ns, z * ns, Math.cos(na / 2));
+}
+const _sA = new THREE.Quaternion(), _sB = new THREE.Quaternion(), _sC = new THREE.Quaternion(), _sD = new THREE.Quaternion();
+// 클립 한 장면의 뼈 회전 (보폭 확대: 허벅지·윗팔만 크게, 무릎·팔꿈치는 굽힘만 늘리고, 발·손은 정강이·팔뚝을 따라가게)
+function clipPose(c, t, amp, o) {
+  for (const b of A_ORDER) sampleQ(c, b, t, o[b] || (o[b] = new THREE.Quaternion()));
+  if (amp !== 1 && c.mean) for (const sd of ['Left', 'Right']) {
+    for (const [T, S, F, To, kk] of [[sd + 'UpLeg', sd + 'Leg', sd + 'Foot', sd + 'ToeBase', 0.3], [sd + 'Arm', sd + 'ForeArm', sd + 'Hand', null, 0.5]]) {
+      const kL = _sA.copy(o[T]).invert().multiply(o[S]);          // 무릎(팔꿈치) 로컬
+      const aL = _sB.copy(o[S]).invert().multiply(o[F]);          // 발목(손목) 로컬
+      const tL = To ? _sC.copy(o[F]).invert().multiply(o[To]) : null;
+      const m = c.mean[T]; _sD.copy(m).invert().multiply(o[T]); scaleAng(_sD, amp, _sD); o[T].copy(m).multiply(_sD);
+      scaleAng(kL, 1 + (amp - 1) * kk, kL); o[S].copy(o[T]).multiply(kL);
+      o[F].copy(o[S]).multiply(aL); if (To) o[To].copy(o[F]).multiply(tL);
+    }
+  }
+  return o;
+}
 export function setAnims(a) {
   for (const k in a) {
     const c = a[k]; c.dur = c.n / c.fps;
@@ -371,7 +395,7 @@ export class Player {
     this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._hq = new THREE.Quaternion();
     this.F = new THREE.Vector3(0, 0, 1); this.Rt = new THREE.Vector3(-1, 0, 0); this.Up = new THREE.Vector3(0, 1, 0);
     try { this.gear = buildGear(this); applyArmorLook(this.gear, 'none'); } catch (e) { console.warn('gear', e); }
-    { const hp = this.bones.Hips.getWorldPosition(new THREE.Vector3()), fp = this.bones.LeftFoot.getWorldPosition(new THREE.Vector3()); this.legLen = Math.max(0.5, hp.y - fp.y); }
+    { const hp = this.bones.Hips.getWorldPosition(new THREE.Vector3()), fp = this.bones.LeftFoot.getWorldPosition(new THREE.Vector3()); this.legLen = Math.max(0.5, hp.y - fp.y); this.ankleRest = Math.max(0.03, fp.y - this.root.position.y); }
     this.locoPh = 0; this.idleT = 0; this.actW = 0; this.lastAct = null; this.modeBlend = 0; this.prevLocal = {}; this.usingClips = false;
   }
   // 동작 클립으로 자세 만들기. 처리했으면 true (구르기·공중·죽음은 기존 절차 동작 사용)
@@ -384,7 +408,7 @@ export class Player {
     const wMove = smooth(0.15, 0.9, v), kRun = clamp((v - vw * 1.1) / (vr - vw * 1.1), 0, 1);
     const wI = 1 - wMove, wW = wMove * (1 - kRun), wR = wMove * kRun;
     const vClip = vw + (vr - vw) * kRun, ratio = Math.max(0.3, v / vClip);
-    const rate = Math.pow(ratio, 0.55), amp = clamp(ratio / rate, 0.8, 1.6);
+    const amp = clamp(Math.pow(ratio, 0.38), 0.85, 1.35), rate = ratio / amp;
     const cyc = A.walk.dur * (1 - kRun) + A.run.dur * kRun;
     if (wMove > 0.01) this.locoPh = (this.locoPh + dt * rate / cyc) % 1;
     this.idleT += dt;
@@ -406,12 +430,15 @@ export class Player {
     if (ac) { const hc = ac.hit ?? 0.5, uu = clamp(this.lastU, 0, 1), hu = this.lastHit; ct = (uu < hu ? uu / hu * hc : hc + (uu - hu) / (1 - hu) * (1 - hc)) * ac.dur; }
     const upperOnly = wMove > 0.35;
     const q = this._aq || (this._aq = new THREE.Quaternion()), acc = this._acc || (this._acc = new THREE.Quaternion()), tq = this._tq || (this._tq = new THREE.Quaternion());
-    const stride = (c, b, ph, out) => { sampleQ(c, b, ph * c.dur, out); if (A_STRIDE.has(b) && c.mean && amp !== 1) { tq.copy(c.mean[b]).invert().multiply(out); const ang = 2 * Math.acos(clamp(tq.w, -1, 1)); if (ang > 1e-4) { const s0 = Math.sin(ang / 2), ax = new THREE.Vector3(tq.x / s0, tq.y / s0, tq.z / s0); tq.setFromAxisAngle(ax, ang * amp); out.copy(c.mean[b]).multiply(tq); } } return out; };
+    const P0 = this._pI || (this._pI = {}), P1 = this._pW || (this._pW = {}), P2 = this._pR || (this._pR = {});
+    if (wI > 0.001) clipPose(A.idle, this.idleT, 1, P0);
+    if (wW > 0.001) clipPose(A.walk, this.locoPh * A.walk.dur, amp, P1);
+    if (wR > 0.001) clipPose(A.run, this.locoPh * A.run.dur, amp, P2);
     for (const b of A_ORDER) {
       acc.set(0, 0, 0, 0);
-      if (wI > 0.001) addW(acc, sampleQ(A.idle, b, this.idleT, q), wI);
-      if (wW > 0.001) addW(acc, stride(A.walk, b, this.locoPh, q), wW);
-      if (wR > 0.001) addW(acc, stride(A.run, b, this.locoPh, q), wR);
+      if (wI > 0.001) addW(acc, P0[b], wI);
+      if (wW > 0.001) addW(acc, P1[b], wW);
+      if (wR > 0.001) addW(acc, P2[b], wR);
       acc.normalize();
       if (ac && (!upperOnly || A_UPPER.has(b))) { sampleQ(ac, b, ct, q); acc.slerp(q, this.actW * (upperOnly && (b === 'Spine' || b === 'Spine1') ? 0.6 : 1)); }
       this.setBone(b, acc);
@@ -424,7 +451,66 @@ export class Player {
     this.tilt.rotation.x = 0; this.tilt.rotation.z = this.turnLean || 0;
     if (this.hurtT >= 0) this.tilt.rotation.x -= Math.sin(this.hurtT / 0.3 * Math.PI) * 0.22;
     this.tilt.position.set(hx * LEG * 0.5, 0.9 + hy * LEG, hz * LEG * 0.5);
+    this.footIK(dt); this.footTilt(dt);
     return true;
+  }
+  // 발 IK: 울퉁불퉁한 땅·경사·계단에서 발바닥이 땅에 닿게 골반을 낮추고 다리를 굽힌다 (땅을 뚫거나 뜨지 않게)
+  footIK(dt) {
+    const gf = this.groundFn; if (!gf) return;
+    const V3 = THREE.Vector3, rootY = this.root.position.y, k = 1 - Math.exp(-dt * 14);
+    this.root.updateMatrixWorld(true);
+    const want = {}, delta = {};
+    for (const sd of ['Left', 'Right']) {
+      const f = this.bones[sd + 'Foot']; if (!f) return;
+      const p = f.getWorldPosition(new V3());
+      const lift = Math.max(0, p.y - rootY - this.ankleRest);        // 클립이 발을 든 높이
+      const g = gf(p.x, p.z, rootY + 0.7);
+      want[sd] = clamp(g + this.ankleRest + lift, p.y - 0.45, p.y + 0.3); delta[sd] = want[sd] - p.y;
+    }
+    // 골반: 낮은 쪽 발이 닿도록만 내린다 (올리지는 않음)
+    const drop = clamp(Math.min(0, delta.Left, delta.Right), -0.45, 0);
+    this.pelvisS = (this.pelvisS ?? 0) + (drop - (this.pelvisS ?? 0)) * k;
+    this.tilt.position.y += this.pelvisS; this.root.updateMatrixWorld(true);
+    for (const sd of ['Left', 'Right']) {
+      const up = this.bones[sd + 'UpLeg'], lo = this.bones[sd + 'Leg'], ft = this.bones[sd + 'Foot'];
+      const A0 = up.getWorldPosition(new V3()), B0 = lo.getWorldPosition(new V3()), C0 = ft.getWorldPosition(new V3());
+      const key = 'ik' + sd; this[key] = (this[key] ?? 0) + ((want[sd] - C0.y) - (this[key] ?? 0)) * k;
+      const off = this[key]; if (Math.abs(off) < 0.003) continue;
+      const T = C0.clone(); T.y += off;
+      const a = A0.distanceTo(B0), b = B0.distanceTo(C0), AT = T.clone().sub(A0);
+      const d = clamp(AT.length(), Math.max(Math.abs(a - b) + 1e-3, 0.55 * (a + b)), a + b - 1e-3); const dir = AT.normalize();
+      // 무릎은 항상 몸 앞쪽을 향함 (거의 펴진 다리에서 반대로 꺾이는 것 방지)
+      const fwd = new V3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      const pole = B0.clone().sub(A0).normalize().multiplyScalar(0.3).add(fwd); pole.addScaledVector(dir, -pole.dot(dir));
+      if (pole.lengthSq() < 1e-6) pole.copy(fwd).addScaledVector(dir, -fwd.dot(dir)); pole.normalize();
+      const x = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - x * x));
+      const K = A0.clone().addScaledVector(dir, x).addScaledVector(pole, h), Tn = A0.clone().addScaledVector(dir, d);
+      const Wup = up.getWorldQuaternion(new THREE.Quaternion()), Wlo = lo.getWorldQuaternion(new THREE.Quaternion()), Wft = ft.getWorldQuaternion(new THREE.Quaternion());
+      const q1 = new THREE.Quaternion().setFromUnitVectors(B0.clone().sub(A0).normalize(), K.clone().sub(A0).normalize());
+      const cur = C0.clone().sub(B0).applyQuaternion(q1).normalize();
+      const q2 = new THREE.Quaternion().setFromUnitVectors(cur, Tn.clone().sub(K).normalize());
+      const nUp = q1.clone().multiply(Wup), nLo = q2.clone().multiply(q1).multiply(Wlo);
+      const setW = (bn, wq) => { const pw = bn.parent.getWorldQuaternion(new THREE.Quaternion()); bn.quaternion.copy(pw.invert().multiply(wq)); bn.updateMatrixWorld(true); };
+      setW(up, nUp); setW(lo, nLo); setW(ft, Wft);
+    }
+  }
+  // 발바닥을 경사면에 맞춰 기울임 (디딘 발만)
+  footTilt(dt) {
+    const gf = this.groundFn; if (!gf) return;
+    const V3 = THREE.Vector3, fw = new V3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), rt = new V3(fw.z, 0, -fw.x), k = 1 - Math.exp(-dt * 12);
+    for (const sd of ['Left', 'Right']) {
+      const ft = this.bones[sd + 'Foot']; const p = ft.getWorldPosition(new V3());
+      const ry = this.root.position.y + 0.5, lift = Math.max(0, p.y - gf(p.x, p.z, ry) - this.ankleRest);
+      const plant = clamp(1 - lift / 0.12, 0, 1);
+      const pf = gf(p.x + fw.x * 0.15, p.z + fw.z * 0.15, ry) - gf(p.x - fw.x * 0.15, p.z - fw.z * 0.15, ry);
+      const ps = gf(p.x + rt.x * 0.1, p.z + rt.z * 0.1, ry) - gf(p.x - rt.x * 0.1, p.z - rt.z * 0.1, ry);
+      const key = 'ft' + sd, o = this[key] || (this[key] = { p: 0, r: 0 });
+      o.p += (clamp(Math.atan2(pf, 0.3), -0.5, 0.5) * plant - o.p) * k; o.r += (clamp(Math.atan2(ps, 0.2), -0.35, 0.35) * plant - o.r) * k;
+      if (Math.abs(o.p) + Math.abs(o.r) < 0.01) continue;
+      const W = ft.getWorldQuaternion(new THREE.Quaternion());
+      const R = new THREE.Quaternion().setFromAxisAngle(rt, -o.p).multiply(new THREE.Quaternion().setFromAxisAngle(fw, o.r));
+      const pw = ft.parent.getWorldQuaternion(new THREE.Quaternion()); ft.quaternion.copy(pw.invert().multiply(R.multiply(W))); ft.updateMatrixWorld(true);
+    }
   }
   // R: 몸(holder) 공간의 회전 → 뼈의 로컬 회전으로 변환
   setBone(name, R) {
