@@ -278,6 +278,21 @@ function clipPose(c, t, amp, o) {
   }
   return o;
 }
+const FIN = {}, _kL = new THREE.Quaternion(), _kF = new THREE.Quaternion(), _kT = new THREE.Quaternion(), _kV = new THREE.Vector3(), _kX = new THREE.Vector3(1, 0, 0), _kR = new THREE.Quaternion();
+// 기준 자세: 다리 -Y, 무릎 앞 +Z. 정강이 방향이 허벅지 기준으로 뒤(-Z)로 최소 KMIN 만큼은 굽어 있게
+const KMIN = 0.07;
+function kneeLimit(T, S, F, To) {
+  if (!T || !S) return;
+  _kL.copy(T).invert().multiply(S);
+  _kV.set(0, -1, 0).applyQuaternion(_kL);
+  const phi = Math.atan2(-_kV.z, -_kV.y);
+  if (phi >= KMIN) return;
+  if (F) _kF.copy(S).invert().multiply(F);
+  if (To && F) _kT.copy(F).invert().multiply(To);
+  _kR.setFromAxisAngle(_kX, KMIN - phi);
+  S.copy(T).multiply(_kR).multiply(_kL);
+  if (F) { F.copy(S).multiply(_kF); if (To) To.copy(F).multiply(_kT); }
+}
 export function setAnims(a) {
   for (const k in a) {
     const c = a[k]; c.dur = c.n / c.fps;
@@ -441,8 +456,11 @@ export class Player {
       if (wR > 0.001) addW(acc, P2[b], wR);
       acc.normalize();
       if (ac && (!upperOnly || A_UPPER.has(b))) { sampleQ(ac, b, ct, q); acc.slerp(q, this.actW * (upperOnly && (b === 'Spine' || b === 'Spine1') ? 0.6 : 1)); }
-      this.setBone(b, acc);
+      (FIN[b] || (FIN[b] = new THREE.Quaternion())).copy(acc);
     }
+    // 관절 한계: 무릎은 앞으로만 굽는다 (모캡 데이터의 과신전·역굽힘 제거). 발은 정강이를 따라감
+    for (const sd of ['Left', 'Right']) kneeLimit(FIN[sd + 'UpLeg'], FIN[sd + 'Leg'], FIN[sd + 'Foot'], FIN[sd + 'ToeBase']);
+    for (const b of A_ORDER) this.setBone(b, FIN[b]);
     // 엉덩이 높이·앞뒤 이동 (웅크리기, 무게중심)
     let hy = wI * sampleS(A.idle, 'hy', this.idleT) + wW * sampleS(A.walk, 'hy', this.locoPh * A.walk.dur) + wR * sampleS(A.run, 'hy', this.locoPh * A.run.dur);
     let hz = 0, hx = 0;
@@ -451,7 +469,7 @@ export class Player {
     this.tilt.rotation.x = 0; this.tilt.rotation.z = this.turnLean || 0;
     if (this.hurtT >= 0) this.tilt.rotation.x -= Math.sin(this.hurtT / 0.3 * Math.PI) * 0.22;
     this.tilt.position.set(hx * LEG * 0.5, 0.9 + hy * LEG, hz * LEG * 0.5);
-    this.footIK(dt); this.footTilt(dt);
+    this.plantTarget = ac ? this.actW * clamp(1 - wMove * 3, 0, 1) : 0; this.footIK(dt); this.footTilt(dt);
     return true;
   }
   // 발 IK: 울퉁불퉁한 땅·경사·계단에서 발바닥이 땅에 닿게 골반을 낮추고 다리를 굽힌다 (땅을 뚫거나 뜨지 않게)
@@ -471,12 +489,22 @@ export class Player {
     const drop = clamp(Math.min(0, delta.Left, delta.Right), -0.45, 0);
     this.pelvisS = (this.pelvisS ?? 0) + (drop - (this.pelvisS ?? 0)) * k;
     this.tilt.position.y += this.pelvisS; this.root.updateMatrixWorld(true);
+    // 제자리 동작(나무 패기·캐기·공격) 중엔 발을 평소 서 있던 자리에 고정 → 상체가 숙여도 무릎이 받아준다
+    const pT = this.plantTarget || 0; this.plantW = (this.plantW || 0) + (pT - (this.plantW || 0)) * (1 - Math.exp(-dt * (pT > (this.plantW || 0) ? 10 : 6)));
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), R0 = this.root.position;
     for (const sd of ['Left', 'Right']) {
       const up = this.bones[sd + 'UpLeg'], lo = this.bones[sd + 'Leg'], ft = this.bones[sd + 'Foot'];
       const A0 = up.getWorldPosition(new V3()), B0 = lo.getWorldPosition(new V3()), C0 = ft.getWorldPosition(new V3());
+      const st = this.stance || (this.stance = {});
+      if (!st[sd] || this.plantW < 0.02 && !this.plantTarget && Math.hypot(this.vel.x, this.vel.z) < 0.3) {
+        // 몸 기준(오른쪽 x, 앞 z) 발 위치 기억
+        const dx = C0.x - R0.x, dz = C0.z - R0.z, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy;
+        if (!st[sd]) st[sd] = { x: lx, z: lz }; else { st[sd].x += (lx - st[sd].x) * 0.1; st[sd].z += (lz - st[sd].z) * 0.1; }
+      }
       const key = 'ik' + sd; this[key] = (this[key] ?? 0) + ((want[sd] - C0.y) - (this[key] ?? 0)) * k;
-      const off = this[key]; if (Math.abs(off) < 0.003) continue;
+      const off = this[key], pw = this.plantW; if (Math.abs(off) < 0.003 && pw < 0.01) continue;
       const T = C0.clone(); T.y += off;
+      if (pw > 0.01) { const o = st[sd], wx = R0.x + o.x * cy + o.z * sy, wz = R0.z - o.x * sy + o.z * cy; T.x += (wx - T.x) * pw; T.z += (wz - T.z) * pw; }
       const a = A0.distanceTo(B0), b = B0.distanceTo(C0), AT = T.clone().sub(A0);
       const d = clamp(AT.length(), Math.max(Math.abs(a - b) + 1e-3, 0.55 * (a + b)), a + b - 1e-3); const dir = AT.normalize();
       // 무릎은 항상 몸 앞쪽을 향함 (거의 펴진 다리에서 반대로 꺾이는 것 방지)

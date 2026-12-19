@@ -693,8 +693,7 @@ function trySleep(bed) {
   if (!night) { toast('부활 지점을 정했다. 잠은 해가 진 뒤에.', 'good'); writeSave(); return; }
   const sh = builds.shelterInfo(bed.x, bed.z, bed.y);
   if (!sh.ok) { toast(sh.why === 'roof' ? '침대가 있는 방 어딘가에 지붕(위층 바닥)이 비어 있다' : '방이 밖으로 뚫려 있다 — 벽이나 문으로 사방을 막아야 잘 수 있다', 'warn'); return; }
-  const near = G.enemies.some(e => !e.dead && !e.c.passive && e.aggro && Math.hypot(e.pos.x - bed.x, e.pos.z - bed.z) < 22);
-  if (near) { toast('근처에 맹수가 있어 잠들 수 없다', 'warn'); return; }
+  // 지붕과 벽으로 막힌 방 안의 침대이므로 밖의 맹수는 상관없다
   if (G.finale) { toast('봉화를 지켜야 한다!', 'warn'); return; }
   G.sleepFade = 0.001; G.state = 'sleep';
 }
@@ -1105,8 +1104,33 @@ function slotCost(kind) { return PLACE[kind] ? (PLACE[kind].kit ? {} : PLACE[kin
 const DEMOLISH_HOLD = 0.55;
 const demBox = new THREE.Box3(), demHelper = new THREE.Box3Helper(demBox, 0xff4030);
 demHelper.visible = false; demHelper.material.depthTest = false; demHelper.renderOrder = 999;
+const _demRay = new THREE.Raycaster(), _demHit = new THREE.Vector3();
+// 조준선이 직접 닿는 설치물(침대·제작대 등). 뒤의 벽·바닥보다 먼저 고른다
+function aimedPlace(P, maxT) {
+  _demRay.setFromCamera({ x: 0, y: 0 }, camera);
+  let best = null, bt = maxT;
+  for (const p of builds.places) {
+    if (p.kind === 'beacon' || !p.mesh || Math.hypot(p.x - P.x, p.z - P.z) > 10) continue;
+    if (!p._box) { p.mesh.updateMatrixWorld(true); p._box = new THREE.Box3().setFromObject(p.mesh); p._box.expandByScalar(0.12); if (p._box.isEmpty()) { p._box = null; continue; } }
+    if (_demRay.ray.intersectBox(p._box, _demHit)) { const t = _demHit.distanceTo(_demRay.ray.origin); if (t < bt) { bt = t; best = p; } }
+  }
+  return best;
+}
+function placeDem(best) {
+  if (best.kind === 'fire' && Math.hypot(best.x, best.z) < 2) return { obj: best, place: best, locked: '처음 모닥불은 철거할 수 없다', name: PLACE.fire.name };
+  const kit = PLACE[best.kind].kit;
+  return { obj: best, place: best, name: PLACE[best.kind].name, kit, back: kit ? {} : refundOf(PLACE[best.kind].cost, 1) };
+}
 function demolishTarget(hit, P) {
+  const ap = aimedPlace(P, hit ? hit.dist + 0.35 : 20);
+  if (ap) return placeDem(ap);
   if (!hit) return null;
+  // 바닥을 조준했는데 바로 옆에 설치물이 있으면 설치물부터
+  if (hit.piece && hit.piece.kind === 'floor') {
+    let nb = null, nd = 1.0;
+    for (const p of builds.places) { if (p.kind === 'beacon') continue; const d = Math.hypot(p.x - hit.p.x, p.z - hit.p.z); if (d < nd && Math.abs(p.y - hit.p.y) < 0.6 && Math.hypot(p.x - P.x, p.z - P.z) < 10) { nd = d; nb = p; } }
+    if (nb) return placeDem(nb);
+  }
   if (hit.piece && hit.p.distanceTo(P) < 10) {
     const sp = hit.piece, frac = sp.hp / sp.maxHp;
     return { obj: sp, piece: sp, name: (MAT_NAME[sp.mat] || '') + ' ' + PIECES[sp.kind].name, back: refundOf(PIECES[sp.kind].cost[sp.mat], frac) };
@@ -1119,14 +1143,12 @@ function demolishTarget(hit, P) {
     if (d < bd && Math.hypot(p.x - P.x, p.z - P.z) < 10) { bd = d; best = p; }
   }
   if (!best) return null;
-  if (best.kind === 'fire' && Math.hypot(best.x, best.z) < 2) return { obj: best, locked: '처음 모닥불은 철거할 수 없다', name: PLACE.fire.name };
-  const kit = PLACE[best.kind].kit;
-  return { obj: best, place: best, name: PLACE[best.kind].name, kit, back: kit ? {} : refundOf(PLACE[best.kind].cost, 1) };
+  return placeDem(best);
 }
 function refundOf(cost, frac) { const o = {}; const k = Math.max(0.3, frac); for (const i in cost) { const n = Math.floor(cost[i] * k); if (n > 0) o[i] = n; } return o; }
 function showDemolish(dem, prog = 0) {
   if (!demHelper.parent) scene.add(demHelper);
-  const m = dem && (dem.piece ? dem.piece.mesh : dem.place.mesh || null);
+  const m = dem && (dem.piece ? dem.piece.mesh : dem.place?.mesh || null);
   if (!m || dem.locked) { demHelper.visible = false; return; }
   demBox.setFromObject(m).expandByScalar(0.04); demHelper.visible = true;
   demHelper.material.color.setRGB(1, 0.12 + 0.25 * (1 - prog), 0.08);
@@ -1134,7 +1156,7 @@ function showDemolish(dem, prog = 0) {
 function doDemolish(dem) {
   if (dem.locked) { toast(dem.locked, 'warn'); return; }
   for (const k in dem.back) G.inv[k] = (G.inv[k] || 0) + dem.back[k];
-  const m = dem.piece ? dem.piece.mesh : dem.place.mesh;
+  const m = dem.piece ? dem.piece.mesh : dem.place?.mesh;
   const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
   if (dem.piece) builds.removePiece(dem.piece);
   else {
@@ -1608,7 +1630,7 @@ function frame(now) {
       const cur = G.clock % DAY; G.clock += (DAY - cur) + DAY * 0.02;
       G.lastPhase = 0.99; phaseEvents(0.99, 0.02); G.lastPhase = 0.02; G.phase = 0.02;
       G.hunger = Math.max(5, G.hunger - 22); G.hp = Math.min(G.maxHp, G.hp + G.maxHp * 0.5); G.warm = 100;
-      for (const e of G.enemies) if (e.raider) e.remove = true;
+      for (const e of G.enemies) { if (e.raider) e.remove = true; else if (e.aggro) e.aggro = false; }
       writeSave();
     } else if (G.sleepFade < 3) f.style.opacity = 1 - (G.sleepFade - 1.8) / 1.2;
     else { f.style.opacity = 0; G.state = 'play'; G.sleepFade = 0; G.slept = false; toast('푹 잤다. 몸이 가볍다.', 'good'); }
@@ -1647,7 +1669,7 @@ function dbgPlace(kind, a) {
   else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
   checkBed(); return 'ok';
 }
-G.dbg = { setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
+G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
 (async () => {
