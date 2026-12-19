@@ -31,7 +31,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp -r index.html game.js models tex _site/
+          cp -r index.html game.js anims.json models tex _site/
           touch _site/.nojekyll
 
       - name: Publish to gh-pages branch

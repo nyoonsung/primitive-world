@@ -248,6 +248,38 @@ function prepWeapon(src, k, len, grip) {
   const g = new THREE.Group(); g.add(piv); return g;
 }
 
+// ---------- 모션 캡처 클립 재생 (CMU 동작 데이터를 몸 좌표 회전으로 옮겨 둔 것)
+let ANIMS = null;
+const A_ORDER = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand',
+  'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase'];
+const A_UPPER = new Set(['Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand']);
+const A_STRIDE = new Set(['LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm']);
+export function setAnims(a) {
+  for (const k in a) {
+    const c = a[k]; c.dur = c.n / c.fps;
+    for (const b in c.q) c.q[b] = new Float32Array(c.q[b]);
+    if (c.loop) { // 주기 평균 자세 (보폭 키울 때 기준)
+      c.mean = {};
+      for (const b in c.q) { const q = c.q[b]; let x = 0, y = 0, z = 0, w = 0; for (let i = 0; i < c.n; i++) { const s = (q[i * 4 + 3] * q[3] + q[i * 4] * q[0] + q[i * 4 + 1] * q[1] + q[i * 4 + 2] * q[2]) < 0 ? -1 : 1; x += q[i * 4] * s; y += q[i * 4 + 1] * s; z += q[i * 4 + 2] * s; w += q[i * 4 + 3] * s; } c.mean[b] = new THREE.Quaternion(x, y, z, w).normalize(); }
+    }
+  }
+  ANIMS = a;
+}
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion();
+function sampleQ(c, b, t, out) {
+  const q = c.q[b]; if (!q) return out.set(0, 0, 0, 1);
+  let f = t * c.fps; if (c.loop) { f %= c.n; if (f < 0) f += c.n; } else f = clamp(f, 0, c.n - 1);
+  const i0 = Math.floor(f), i1 = c.loop ? (i0 + 1) % c.n : Math.min(c.n - 1, i0 + 1), u = f - i0;
+  _qa.fromArray(q, i0 * 4); _qb.fromArray(q, i1 * 4);
+  return out.slerpQuaternions(_qa, _qb, u);
+}
+function sampleS(c, key, t) {
+  const a = c[key]; let f = t * c.fps; if (c.loop) { f %= c.n; if (f < 0) f += c.n; } else f = clamp(f, 0, c.n - 1);
+  const i0 = Math.floor(f), i1 = c.loop ? (i0 + 1) % c.n : Math.min(c.n - 1, i0 + 1); return a[i0] + (a[i1] - a[i0]) * (f - i0);
+}
+// 가중 평균 (부호 맞춤 후 정규화)
+function addW(acc, q, w) { if (acc.w * q.w + acc.x * q.x + acc.y * q.y + acc.z * q.z < 0) w = -w; acc.x += q.x * w; acc.y += q.y * w; acc.z += q.z * w; acc.w += q.w * w; }
+
 export class Player {
   constructor(scene, models, charId) {
     this.charId = charId; this.c = CHARS[charId];
@@ -339,6 +371,60 @@ export class Player {
     this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._hq = new THREE.Quaternion();
     this.F = new THREE.Vector3(0, 0, 1); this.Rt = new THREE.Vector3(-1, 0, 0); this.Up = new THREE.Vector3(0, 1, 0);
     try { this.gear = buildGear(this); applyArmorLook(this.gear, 'none'); } catch (e) { console.warn('gear', e); }
+    { const hp = this.bones.Hips.getWorldPosition(new THREE.Vector3()), fp = this.bones.LeftFoot.getWorldPosition(new THREE.Vector3()); this.legLen = Math.max(0.5, hp.y - fp.y); }
+    this.locoPh = 0; this.idleT = 0; this.actW = 0; this.lastAct = null; this.modeBlend = 0; this.prevLocal = {}; this.usingClips = false;
+  }
+  // 동작 클립으로 자세 만들기. 처리했으면 true (구르기·공중·죽음은 기존 절차 동작 사용)
+  animPose(dt) {
+    if (!ANIMS || !this.boneMode || this.dodgeT >= 0 || this.deadT >= 0 || !this.onGround) return false;
+    const A = ANIMS, LEG = this.legLen, v = this.spd || 0;
+    this.skin.updateMatrixWorld(true); this._hq.copy(this.skin.getWorldQuaternion(new THREE.Quaternion())).invert();
+    // 이동: 서기·걷기·달리기를 속도로 섞는다. 걷기·달리기는 같은 위상(왼발 기준)으로 맞춰 발이 엇갈리지 않게
+    const vw = A.walk.speed * LEG, vr = A.run.speed * LEG;
+    const wMove = smooth(0.15, 0.9, v), kRun = clamp((v - vw * 1.1) / (vr - vw * 1.1), 0, 1);
+    const wI = 1 - wMove, wW = wMove * (1 - kRun), wR = wMove * kRun;
+    const vClip = vw + (vr - vw) * kRun, ratio = Math.max(0.3, v / vClip);
+    const rate = Math.pow(ratio, 0.55), amp = clamp(ratio / rate, 0.8, 1.6);
+    const cyc = A.walk.dur * (1 - kRun) + A.run.dur * kRun;
+    if (wMove > 0.01) this.locoPh = (this.locoPh + dt * rate / cyc) % 1;
+    this.idleT += dt;
+    // 행동: 채집·공격·조준
+    const W = WEAPONS[this.weapon];
+    let act = null, u = 0, hitU = 0.45;
+    if (this.gatherT >= 0) { act = this.gatherKind || 'chop'; u = this.gatherT / (this.gatherDur || 0.5); hitU = 0.72; }
+    else if (this.atkT >= 0) {
+      act = W.style === 'swing' ? (this.weapon === 'pick' ? 'dig' : 'chop') : W.style === 'thrust' ? 'throw' : W.style === 'bow' ? 'bow' : W.style === 'throw' ? 'throw' : this.weapon === 'sword' ? 'slash' : 'punch';
+      u = this.atkT / this.atkDur; hitU = W.style === 'swing' ? 0.45 : W.style === 'thrust' ? 0.42 : W.style === 'bow' ? 0.1 : W.style === 'throw' ? 0.35 : 0.4;
+    } else if (W.style === 'bow' && this.aim > 0.05) { act = 'bow'; u = 0.55; }
+    else if (W.style === 'throw' && this.charge > 0) { act = 'throw'; u = 0.25; }
+    const want = act ? 1 : 0;
+    this.actW += (want - this.actW) * (1 - Math.exp(-dt * (act ? 18 : 9)));
+    if (act) this.lastAct = act, this.lastU = u, this.lastHit = hitU;
+    const useAct = this.actW > 0.01 && this.lastAct && A[this.lastAct];
+    const ac = useAct ? A[this.lastAct] : null;
+    let ct = 0;
+    if (ac) { const hc = ac.hit ?? 0.5, uu = clamp(this.lastU, 0, 1), hu = this.lastHit; ct = (uu < hu ? uu / hu * hc : hc + (uu - hu) / (1 - hu) * (1 - hc)) * ac.dur; }
+    const upperOnly = wMove > 0.35;
+    const q = this._aq || (this._aq = new THREE.Quaternion()), acc = this._acc || (this._acc = new THREE.Quaternion()), tq = this._tq || (this._tq = new THREE.Quaternion());
+    const stride = (c, b, ph, out) => { sampleQ(c, b, ph * c.dur, out); if (A_STRIDE.has(b) && c.mean && amp !== 1) { tq.copy(c.mean[b]).invert().multiply(out); const ang = 2 * Math.acos(clamp(tq.w, -1, 1)); if (ang > 1e-4) { const s0 = Math.sin(ang / 2), ax = new THREE.Vector3(tq.x / s0, tq.y / s0, tq.z / s0); tq.setFromAxisAngle(ax, ang * amp); out.copy(c.mean[b]).multiply(tq); } } return out; };
+    for (const b of A_ORDER) {
+      acc.set(0, 0, 0, 0);
+      if (wI > 0.001) addW(acc, sampleQ(A.idle, b, this.idleT, q), wI);
+      if (wW > 0.001) addW(acc, stride(A.walk, b, this.locoPh, q), wW);
+      if (wR > 0.001) addW(acc, stride(A.run, b, this.locoPh, q), wR);
+      acc.normalize();
+      if (ac && (!upperOnly || A_UPPER.has(b))) { sampleQ(ac, b, ct, q); acc.slerp(q, this.actW * (upperOnly && (b === 'Spine' || b === 'Spine1') ? 0.6 : 1)); }
+      this.setBone(b, acc);
+    }
+    // 엉덩이 높이·앞뒤 이동 (웅크리기, 무게중심)
+    let hy = wI * sampleS(A.idle, 'hy', this.idleT) + wW * sampleS(A.walk, 'hy', this.locoPh * A.walk.dur) + wR * sampleS(A.run, 'hy', this.locoPh * A.run.dur);
+    let hz = 0, hx = 0;
+    if (ac) { const k = this.actW * (upperOnly ? 0 : 1); hy += (sampleS(ac, 'hy', ct) - hy) * k; hz = sampleS(ac, 'hz', ct) * k; hx = sampleS(ac, 'hx', ct) * k; }
+    hy -= A.idle.hy[0];
+    this.tilt.rotation.x = 0; this.tilt.rotation.z = this.turnLean || 0;
+    if (this.hurtT >= 0) this.tilt.rotation.x -= Math.sin(this.hurtT / 0.3 * Math.PI) * 0.22;
+    this.tilt.position.set(hx * LEG * 0.5, 0.9 + hy * LEG, hz * LEG * 0.5);
+    return true;
   }
   // R: 몸(holder) 공간의 회전 → 뼈의 로컬 회전으로 변환
   setBone(name, R) {
@@ -523,7 +609,13 @@ export class Player {
     if (this.deadT >= 0) { const k0 = Math.min(1, this.deadT / 0.9), k = k0 < 0.35 ? k0 * k0 * 2.2 : 1 - Math.pow(1 - k0, 3) * 0.73; this.tilt.rotation.x = -Math.min(1, k) * Math.PI / 2; this.tilt.position.y = lerp(0.9, 0.25, Math.min(1, k)); }
     // 오른손 무기
     let hp;
-    if (this.boneMode) { this.root.updateMatrixWorld(true); this.poseBones(this.pose); this.rig.updateMatrixWorld(true); hp = this.rig.worldToLocal(this.bones.RightHand.getWorldPosition(new THREE.Vector3())); hp.x += 0.02; }
+    if (this.boneMode) { this.root.updateMatrixWorld(true);
+      const clips = this.animPose(dt); if (!clips) this.poseBones(this.pose);
+      // 클립 ↔ 절차 동작 전환 순간은 직전 자세에서 0.18초 동안 이어 붙인다
+      if (clips !== this.usingClips) { this.usingClips = clips; this.modeBlend = 0.18; }
+      if (this.modeBlend > 0) { const k = 1 - this.modeBlend / 0.18; for (const b of A_ORDER) { const bn = this.bones[b], pq = this.prevLocal[b]; if (bn && pq) bn.quaternion.slerpQuaternions(pq, bn.quaternion.clone(), k); } this.modeBlend = Math.max(0, this.modeBlend - dt); }
+      for (const b of A_ORDER) { const bn = this.bones[b]; if (bn) (this.prevLocal[b] || (this.prevLocal[b] = new THREE.Quaternion())).copy(bn.quaternion); }
+      this.rig.updateMatrixWorld(true); hp = this.rig.worldToLocal(this.bones.RightHand.getWorldPosition(new THREE.Vector3())); hp.x += 0.02; }
     else hp = this.armTransform(armR, lower, 1, new THREE.Vector3());
     this.hand.position.copy(hp);
     let d = new THREE.Vector3(...W.d); rotZ(d, armR);

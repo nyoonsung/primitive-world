@@ -12,6 +12,7 @@ import { H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, Z
 import { initAudio, sfx, setAmbience, setMuted, muted } from './audio.js';
 import { FX } from './fx.js';
 import { World, FOCUS } from './world.js';
+import { setAnims } from './actors.js';
 import { Ambient } from './ambient.js';
 import { Post } from './post.js';
 import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM } from './actors.js';
@@ -51,6 +52,7 @@ const G = window.__G = {
 
 // ---------- 모델 로딩 (바이트 단위 진행률)
 async function loadModels() {
+  try { const r = await fetch('anims.json'); if (r.ok) setAnims(await r.json()); } catch (e) { console.warn('anims', e); }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   let done = 0, bytes = 0;
   const fill = $('lfill'), msg = $('lmsg');
@@ -633,7 +635,10 @@ function findInteract() {
 function interact() {
   const it = interactTarget; if (!it) return;
   switch (it.kind) {
-    case 'node': player.gatherT = 0; G.gatherNode = it.node; break;
+    case 'node': {
+      const ty = it.node.type; player.gatherT = 0; G.gatherNode = it.node;
+      player.gatherKind = ty === 'tree' ? 'chop' : /stone|rock|ore|copper|tin|iron|coal|obsidian|clay/.test(ty) ? 'dig' : 'pickup';
+      player.gatherDur = player.gatherKind === 'chop' ? 0.75 : player.gatherKind === 'dig' ? 0.8 : 0.6; break; }
     case 'locked': toast(it.label, 'warn'); break;
     case 'none': break;
     case 'station': openCraft(it.st); break;
@@ -1012,7 +1017,7 @@ function step(dt) {
     } else if (mouse.l && player.atkT < 0 && player.gatherT < 0 && player.dodgeT < 0 && !player.blocking) {
       if (G.st >= W.stam * 0.4) { player.atkT = 0; player.atkDur = W.cd; G.st = Math.max(0, G.st - W.stam); G.stamT = 0.6; }
     }
-    if (player.gatherT >= 0) { player.gatherT += dt; if (G.gatherNode && G.gatherNode.type === 'tree') world.shakeTree(G.gatherNode, player.gatherT); if (player.gatherT >= 0.5) { player.gatherT = -1; finishGather(); } }
+    if (player.gatherT >= 0) { player.gatherT += dt; if (G.gatherNode && G.gatherNode.type === 'tree' && player.gatherT > (player.gatherDur || 0.5) * 0.72) world.shakeTree(G.gatherNode, player.gatherT - (player.gatherDur || 0.5) * 0.72); if (player.gatherT >= (player.gatherDur || 0.5)) { player.gatherT = -1; finishGather(); } }
   }
   if (player.hurtT >= 0) { player.hurtT += dt; if (player.hurtT > 0.3) player.hurtT = -1; }
 
