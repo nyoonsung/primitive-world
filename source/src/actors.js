@@ -385,8 +385,10 @@ export class Player {
   initBones(src) {
     this.boneMode = true;
     const m = skelClone(src);
+    m.traverse(o => { if (o.userData && o.userData.real) this.real = true; });
     m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material);
-      const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh, this.paintU); }; o.material.customProgramCacheKey = () => 'rimskin' + (this.paintU ? 'p' : '');
+      if (this.real) { o.material.metalness = 0; o.material.envMapIntensity = 0.8; }
+      else { const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh, this.paintU); }; o.material.customProgramCacheKey = () => 'rimskin' + (this.paintU ? 'p' : ''); }
       this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
     const holder = new THREE.Group(); holder.add(m); this.tilt.add(holder); this.skin = holder;
     holder.updateMatrixWorld(true);
@@ -804,7 +806,7 @@ export class Enemy {
       for (const [k, re] of [['idle', /idle|stand/i], ['walk', /walk/i], ['run', /run|gallop|sprint/i], ['attack', /attack|bite|hit_?a|swipe/i], ['hurt', /hurt|damage|hit$/i], ['death', /death|die|dead/i]]) { const c = find(re); if (c) this.acts[k] = this.mixer.clipAction(c); }
       this.curAct = null; this.playAct('idle');
     }
-    this.pos = new THREE.Vector3(x, H(x, z), z); this.home = new THREE.Vector3(x, 0, z);
+    this.pos = new THREE.Vector3(x, H(x, z), z); this.home = new THREE.Vector3(x, 0, z); this.origin = new THREE.Vector3(x, 0, z);
     this.yaw = Math.random() * 6.28; this.kv = new THREE.Vector3();
     this.state = 'wander'; this.t = 0; this.cd = rand(1, 3); this.flash = 0; this.stun = 0; this.slow = 0;
     this.target = new THREE.Vector3(x, 0, z); this.ph = Math.random() * 6; this.moving = 0;
@@ -969,7 +971,19 @@ export class Enemy {
     if (c.fly) { this.updateFlyer(dt, d, pAlive); this.visual(dt); return; }
     if (this.stun > 0) { this.stun -= dt; this.after(); this.visual(dt); return; }
     this.t -= dt;
+    // 보스 끈: 자기 굴에서 너무 멀리 끌려 나오면 추격을 포기하고 돌아가며 회복한다
+    if (this.isBoss && !c.fly && !this.raider && this.state !== 'return' && !this.beaconTarget && (this.state === 'chase' || this.state === 'wander' || this.state === 'recover' || this.state === 'retreat')) {
+      const dh = Math.hypot(this.pos.x - this.origin.x, this.pos.z - this.origin.z), dpo = Math.hypot(P.x - this.origin.x, P.z - this.origin.z);
+      if (dh > 38 || (dh > 22 && dpo > 32)) { this.state = 'return'; this.aggro = false; this.t = 25; g.onBossLeash?.(this); }
+    }
     switch (this.state) {
+      case 'return': {
+        const dh = Math.hypot(this.pos.x - this.origin.x, this.pos.z - this.origin.z);
+        this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.06 * dt);
+        if (dh < 3 || this.t <= 0) { if (this.t <= 0) { this.pos.x = this.origin.x; this.pos.z = this.origin.z; } this.state = 'wander'; this.home.copy(this.origin); this.hp = this.maxHp; this.pickWander(); break; }
+        this.moveTo(this.origin.x, this.origin.z, c.run * 0.75 * sp, dt);
+        break;
+      }
       case 'wander': {
         if (this.raider) { // 밤 사냥꾼: 플레이어 또는 봉화를 노린다
           if (pAlive) { this.state = 'chase'; break; }
@@ -997,7 +1011,7 @@ export class Enemy {
       case 'chase': {
         if (!pAlive) { this.state = 'wander'; this.aggro = this.raider; break; }
         const lose = this.raider ? 999 : this.isBoss ? 48 : (c.detect * 2.6);
-        if (d > lose && !this.raider) { this.state = 'wander'; this.aggro = false; this.home.set(this.pos.x, 0, this.pos.z); break; }
+        if (d > lose && !this.raider) { this.state = 'wander'; this.aggro = false; if (!this.isBoss) this.home.set(this.pos.x, 0, this.pos.z); break; }
         if (c.water && H(this.pos.x, this.pos.z) > 0.8 && d > 6) { this.state = 'wander'; this.aggro = false; break; }
         // 봉화 습격: 플레이어가 멀면 봉화를 공격
         const bt = this.beaconTarget && g.beacon && g.beacon.hp > 0 && d > 14 ? g.beacon : null;

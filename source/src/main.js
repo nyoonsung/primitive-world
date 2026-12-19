@@ -1591,6 +1591,7 @@ function summonPet(kind) {
   toast(`${p.petName}이(가) 빛 속에서 나타났다! 곁에서 E로 명령할 수 있다`, 'big good');
   writeSave();
 }
+G.onBossLeash = (e) => { if (Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) < 70) toast(`${e.name}이(가) 추격을 멈추고 자기 영역으로 돌아간다`); };
 G.onPetEvent = (p, ev, bag) => {
   if (ev === 'level') { toast(`${p.petName} Lv.${p.lv} — 손이 빨라졌다`, 'good'); sfx.level(); }
   else if (ev === 'tired') toast(`${p.petName}이(가) 지쳐 잠들었다. 먹이를 주면 다시 일한다`, 'warn');

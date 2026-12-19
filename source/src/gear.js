@@ -89,10 +89,11 @@ export function buildGear(pl) {
     return n ? { xmax, zmin, zmax } : null;
   };
   const female = pl.charId === 'heroine-caveman';
+  const real = !!pl.real;   // 옷·머리카락이 이미 있는 사실적 모델: 덧입히는 장식은 생략
   const LA = B('LeftArm'), RA = B('RightArm'), neck = B('Neck'), head = B('Head'), top = B('HeadTop_End') || head.clone().add(new V(0, 0.22 * M, 0));
   const hips = B('Hips'), knee = B('LeftLeg'), sp2 = B('Spine2');
   const shY = (LA.y + RA.y) / 2, halfW = Math.abs(LA.x - RA.x) / 2;
-  const G = { parts: {}, mats: {}, U: { time: { value: 0 }, speed: { value: 0 } } };
+  const G = { parts: {}, mats: {}, U: { time: { value: 0 }, speed: { value: 0 } }, real };
   const attach = (obj, bone) => { holder.add(obj); obj.updateMatrixWorld(true); (pl.bones[bone] || holder).attach(obj); obj.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } }); };
 
   // ---- 망토
@@ -160,7 +161,7 @@ export function buildGear(pl) {
     const mesh = new THREE.Mesh(g, furM); attach(mesh, 'Spine2'); G.parts.mantle = mesh; G.mats.fur = furM;
   }
   // ---- 머리띠와 깃털
-  {
+  if (!real) {
     const yb = head.y + (top.y - head.y) * (female ? 0.7 : 0.66);
     const hp = prof(yb, 0.025 * M, 0.2 * M, head.x) || { xmax: 0.09 * M, zmin: head.z - 0.1 * M, zmax: head.z + 0.1 * M };
     const band = new THREE.Mesh(new THREE.TorusGeometry(1, 0.013 * M, 6, 28), new THREE.MeshStandardMaterial({ color: female ? 0x8a3a20 : 0x5a3a22, roughness: 0.8 }));
@@ -178,7 +179,7 @@ export function buildGear(pl) {
     attach(grp, 'Head'); G.parts.head = grp;
   }
   // ---- 허리띠와 주머니
-  {
+  if (!real) {
     const yb = hips.y + 0.04 * M, hp = prof(yb, 0.03 * M, halfW * 0.95);
     if (hp) {
       const grp = new THREE.Group(), lm = new THREE.MeshStandardMaterial({ color: 0x4a2e1a, roughness: 0.75 });
@@ -191,7 +192,7 @@ export function buildGear(pl) {
     }
   }
   // ---- 앞·뒤 가죽 덧자락 (남자): 허리띠에서 허벅지 중간까지
-  if (!female && G.parts.belt) {
+  if (!female && !real && G.parts.belt) {
     const yb = hips.y + 0.03 * M, hp = prof(yb, 0.03 * M, halfW * 0.95);
     if (hp) {
       const km = new THREE.MeshStandardMaterial({ map: capeTex(20, 22, false), alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.8 });
@@ -208,7 +209,7 @@ export function buildGear(pl) {
     }
   }
   // ---- 머리카락 (남자): 모델의 각진 머리 모양을 덮는 긴 야생 머리
-  if (!female) {
+  if (!female && !real) {
     const hp = [];
     for (let i = 0; i < pts.length; i += 3) { const dx = pts[i] - head.x, dz = pts[i + 2] - head.z; if (pts[i + 1] > head.y + (top.y - head.y) * 0.15 && dx * dx + dz * dz < (0.16 * M) ** 2) hp.push(pts[i], pts[i + 1], pts[i + 2]); }
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, y1 = -1e9;
@@ -263,7 +264,7 @@ export function buildGear(pl) {
     attach(pad, bn); pad.visible = false; G.pads.push(pad);
   }
   // ---- 전투 칠(황토 물감): 피부 메시의 원래 정점 좌표(=몸 좌표, 휴지 자세)로 위치를 넘겨 셰이더가 그린다
-  {
+  if (!real) {
     const hp2 = prof(head.y + (top.y - head.y) * 0.35, 0.03 * M, 0.2 * M, head.x) || { xmax: 0.08 * M, zmin: head.z - 0.1 * M, zmax: head.z + 0.1 * M };
     pl.paintU = {
       uHeadC: { value: new V(head.x, head.y, (hp2.zmin + hp2.zmax) / 2) }, uFwd: { value: new V(0, 0, 1) }, uUpV: { value: new V(0, 1, 0) }, uRgt: { value: new V(1, 0, 0) },
@@ -286,6 +287,7 @@ export function applyArmorLook(G, id) {
     iron_armor: { cape: 0x4a5a78, fur: 0x9aa0a8, pad: [0xa8b0bc, 0.9] },
   }[id || 'none'] || { cape: 0xffffff, fur: 0xffffff };
   G.mats.cape.color.set(look.cape); G.mats.fur.color.set(look.fur);
+  if (G.real) { const on = !!id && id !== 'none'; if (G.parts.cape) G.parts.cape.visible = on; if (G.parts.mantle) G.parts.mantle.visible = on; }
   if (G.parts.mantle) { const m = G.parts.mantle; if (!m.userData.s0) m.userData.s0 = m.scale.clone(); m.scale.copy(m.userData.s0).multiplyScalar(look.furScale || 1); }
   for (const p of G.pads) { p.visible = !!look.pad; if (look.pad) { p.material.color.set(look.pad[0]); p.material.metalness = look.pad[1]; p.material.roughness = look.pad[1] ? 0.35 : 0.7; } }
 }
