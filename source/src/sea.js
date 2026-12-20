@@ -1,6 +1,8 @@
 // 탈출 항해와 바다 괴물 '심해의 군주' (거대 바다뱀 + 촉수 셋)
 // 괴물의 머리·촉수는 G.enemies 에 '부위'로 들어가서 기존 근접·활·투창 판정을 그대로 받는다
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 let G, A;
 const V = THREE.Vector3;
@@ -8,6 +10,79 @@ const tmp = new V(), tmp2 = new V(), Q = new THREE.Quaternion(), M4 = new THREE.
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const ease = (t) => t * t * (3 - 2 * t);
 const DECK = 0.62, CANOE_HP = 420;
+
+// ---------- 바다 용 모델 (게임 시작 뒤 뒤늦게 내려받기: 첫 로딩 시간에 영향 없음)
+let dragonSrc = null, dragonState = 0;   // 0 없음, 1 받는 중, 2 완료, 3 실패
+function loadDragon() {
+  if (dragonState) return; dragonState = 1;
+  fetch('models/sea-dragon.txt').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(txt => {
+    const bin = atob(txt.trim()), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
+    L.parse(buf.buffer, '', g => { dragonSrc = g.scene; dragonState = 2; }, e => { console.warn('sea-dragon', e); dragonState = 3; });
+  }).catch(e => { console.warn('sea-dragon', e); dragonState = 3; });
+}
+// 뼈대는 직접 심은 것(root·spine·chest·neck1·neck2·head·tail0~6·wing1/2 L/R·arm1/2 L/R·leg1/2 L/R)
+// 모델 공간: 앞 +X, 위 +Y, 왼날개 +Z → 회전은 모델 축 기준으로 주고 뼈 로컬로 바꿔 넣는다
+const AX = new V(1, 0, 0), AY = new V(0, 1, 0), AZ = new V(0, 0, 1), qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+class DragonRig {
+  constructor() {
+    const S = 16;
+    this.g = new THREE.Group(); this.g.rotation.order = 'YXZ';
+    this.inner = new THREE.Group(); this.inner.rotation.y = -Math.PI / 2; this.inner.scale.setScalar(S); this.g.add(this.inner);
+    const m = dragonSrc; m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.set(1, 1, 1); this.inner.add(m);
+    this.bones = {};
+    m.traverse(o => {
+      if (o.isBone) this.bones[o.name] = o;
+      if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const mt = o.material; mt.metalness = Math.min(mt.metalness, 0.45); mt.envMapIntensity = 1.1; mt.emissive?.set(0x041a1e); this.mat = mt; }
+    });
+    // 쉬는 자세 저장
+    for (const b of Object.values(this.bones)) { b.quaternion.copy(b.userData.rest || b.quaternion); b.userData.rest = b.quaternion.clone(); }
+    m.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(m.matrixWorld).invert(), tm = new THREE.Matrix4(), pos = new V(), sc = new V();
+    for (const b of Object.values(this.bones)) { tm.multiplyMatrices(inv, b.matrixWorld); const q = new THREE.Quaternion(); tm.decompose(pos, q, sc); b.userData.wq = q; b.userData.wqi = q.clone().invert(); }
+    // 입·머리 중심 (모델 좌표 → 머리뼈 로컬)
+    const hb = this.bones.head; this.hb = hb;
+    const toLocal = (x, y, z) => hb.worldToLocal(m.localToWorld(new V(x, y, z)));
+    this.mouthL = toLocal(0.42, 0.25, 0.02); this.headL = toLocal(0.35, 0.31, 0.02);
+    this.acc = {};
+  }
+  // 모델 축 기준 회전 누적
+  rot(n, axis, a) { if (!this.bones[n] || !a) return; const q = this.acc[n] || (this.acc[n] = new THREE.Quaternion()); q.premultiply(qa.setFromAxisAngle(axis, a)); }
+  apply() {
+    for (const [n, b] of Object.entries(this.bones)) {
+      const d = this.acc[n];
+      if (!d) { b.quaternion.copy(b.userData.rest); continue; }
+      qb.copy(b.userData.wqi).multiply(d).multiply(b.userData.wq);
+      b.quaternion.copy(b.userData.rest).multiply(qb); d.identity();
+    }
+  }
+  headWorld(out) { return out.copy(this.headL).applyMatrix4(this.hb.matrixWorld); }
+  mouthWorld(out) { return out.copy(this.mouthL).applyMatrix4(this.hb.matrixWorld); }
+  // 한 프레임 자세: o = { t, flapW, flapA, wingUp, fold, pitch, yaw, look, roar, reach, struggle }
+  pose(o) {
+    const t = o.t, f = Math.sin(t * o.flapW), f2 = Math.sin(t * o.flapW - 0.8);
+    for (const s of [1, -1]) {   // s=1: 왼날개(+Z)
+      const L = s > 0 ? 'L' : 'R';
+      this.rot('wing1' + L, AX, s * (o.flapA * f - o.wingUp));
+      this.rot('wing1' + L, AY, s * o.fold * 0.9);
+      this.rot('wing2' + L, AX, s * (o.flapA * 0.7 * f2 - o.wingUp * 0.4 + o.fold * 0.6));
+      this.rot('arm1' + L, AZ, 0.12 * Math.sin(t * 1.3 + s) + o.reach * 0.7);
+      this.rot('arm2' + L, AZ, 0.15 * Math.sin(t * 1.3 + s - 0.6) + o.reach * 0.4 + o.struggle * 0.3 * Math.sin(t * 14 + s));
+      this.rot('leg1' + L, AZ, 0.08 * Math.sin(t * 1.1 + s));
+    }
+    for (let i = 0; i < 7; i++) {
+      this.rot('tail' + i, AY, Math.sin(t * 1.6 - i * 0.7) * (0.05 + i * 0.025));
+      this.rot('tail' + i, AZ, Math.sin(t * 1.2 - i * 0.6) * 0.04);
+    }
+    // 숨쉬기 + 고개(아래로 보기 = -Z 회전)
+    this.rot('chest', AZ, Math.sin(t * 1.4) * 0.03 - o.roar * 0.15);
+    const lk = clamp(o.look, -0.7, 1.0);
+    this.rot('neck1', AZ, -lk * 0.3 + o.roar * 0.25); this.rot('neck2', AZ, -lk * 0.3 + o.roar * 0.2); this.rot('head', AZ, -lk * 0.4 + o.roar * 0.25 + o.struggle * 0.15 * Math.sin(t * 11));
+    this.rot('head', AY, o.headYaw || 0);
+    this.apply();
+    this.g.rotation.set(o.pitch, o.yaw, 0);
+  }
+}
 
 // ---------- 몸통 부품
 function makeHead(mSkin, mBelly, mEye, mTooth) {
@@ -50,10 +125,14 @@ class Leviathan {
     const segGeo = new THREE.SphereGeometry(1, 14, 10);
     this.segs = new THREE.InstancedMesh(segGeo, mSkin, this.NECK + this.TS * 3); this.segs.castShadow = true; this.segs.frustumCulled = false; this.group.add(this.segs);
     this.head = makeHead(mSkin, mBelly, mEye, mTooth); this.head.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.group.add(this.head);
+    // 바다 용 모델이 있으면 머리·목 대신 용을 쓴다
+    this.D = dragonState === 2 ? new DragonRig() : null; this.dyaw = 0; this.dpitch = 0; this.pp = { flapA: 0.4, flapW: 2.4, wingUp: 0, fold: 0, roar: 0, reach: 0, struggle: 0 };
+    if (this.D) { this.group.add(this.D.g); this.head.visible = false; this.D.g.position.set(0, -40, 0); }
     // 등지느러미
     this.spines = new THREE.InstancedMesh(new THREE.ConeGeometry(0.16, 0.8, 4), mBelly, this.NECK); this.spines.frustumCulled = false; this.group.add(this.spines);
+    if (this.D) { this.spines.visible = false; M4.makeScale(0, 0, 0); for (let i = 0; i < this.NECK; i++) this.segs.setMatrixAt(i, M4); }
     // 부위
-    this.pHead = new Part(this, '심해의 군주', 1.2, 1.5, 1);
+    this.pHead = new Part(this, '심해의 군주', 1.2, this.D ? 2.1 : 1.5, 1);
     this.pT = [0, 1, 2].map(i => new Part(this, '심해의 군주', 0.9, 1.0, 1));
     Object.defineProperty(this.pHead, 'name', { get: () => `심해의 군주 · 카누 ${Math.max(0, Math.round(G.voyage.hp / CANOE_HP * 100))}%` });
     this.pHead.active = false;
@@ -81,15 +160,16 @@ class Leviathan {
   boatPt(x, y, z, out = new V()) { const B = G.voyage.pos, h = G.voyage.head; return out.set(B.x + h.x * z + h.z * x, y, B.z + h.z * z - h.x * x); }
   update(dt) {
     this.t += dt; const P = A.player().pos, t = this.t, vy = G.voyage;
+    if (this.dead && this.D) { this.deadT += dt; this.headPos.y -= dt * (1 + this.deadT * 1.5); this.dragonPose(dt, P); if (this.deadT > 5) this.group.visible = false; return; }
     if (this.dead) { this.deadT += dt; this.head.position.y -= dt * 3; this.head.rotation.x += dt * 0.4; this.layNeck(dt); if (this.deadT > 4) this.group.visible = false; return; }
     const rate = this.angry ? 1.35 : 1;
     // ----- 머리
     const base = this.boatPt(6.5, -2.5, 11);           // 목뿌리: 배 앞 오른쪽 물속
-    const idle = this.boatPt(4.5 + Math.sin(t * 0.7) * 1.5, 6.2 + Math.sin(t * 1.3) * 0.6, 8.5 + Math.cos(t * 0.5) * 1.2);
+    const idle = this.D ? this.boatPt(4 + Math.sin(t * 0.6) * 2, 9.5 + Math.sin(t * 1.3) * 0.5, 15 + Math.cos(t * 0.5) * 1.5) : this.boatPt(4.5 + Math.sin(t * 0.7) * 1.5, 6.2 + Math.sin(t * 1.3) * 0.6, 8.5 + Math.cos(t * 0.5) * 1.2);
     this.ht += dt; this.pHead.vulnerable = Math.max(0, this.pHead.vulnerable - dt);
     const jaw = this.head.userData.jaw; let jawOpen = 0.15 + Math.sin(t * 2) * 0.05;
     switch (this.hs) {
-      case 'rise': { const k = ease(clamp(this.ht / 2.6, 0, 1)); this.headPos.lerpVectors(tmp.copy(base).setY(-6), idle, k); if (k >= 1) { this.hs = 'idle'; this.ht = 0; this.pHead.active = true; } jawOpen = 0.5; if (this.ht < dt * 2) { A.sfx.roar?.(); G.shake?.(0.6); for (let i = 0; i < 6; i++) A.fx.burst(base.x + (Math.random() - 0.5) * 4, 0.3, base.z + (Math.random() - 0.5) * 4, 14, 'water'); } break; }
+      case 'rise': { const k = ease(clamp(this.ht / (this.D ? 3.2 : 2.6), 0, 1)); this.headPos.lerpVectors(this.D ? tmp.copy(idle).setY(-14) : tmp.copy(base).setY(-6), idle, k); if (k >= 1) { this.hs = 'idle'; this.ht = 0; this.pHead.active = true; } jawOpen = 0.5; if (this.ht < dt * 2) { A.sfx.roar?.(); G.shake?.(0.6); const sp = this.D ? idle : base; for (let i = 0; i < (this.D ? 12 : 6); i++) A.fx.burst(sp.x + (Math.random() - 0.5) * (this.D ? 10 : 4), 0.3, sp.z + (Math.random() - 0.5) * (this.D ? 10 : 4), 14, 'water'); } break; }
       case 'idle': {
         this.headPos.lerp(idle, Math.min(1, dt * 2.5)); this.cool -= dt * rate;
         if (this.cool <= 0) { this.hs = Math.random() < 0.5 ? 'lungeWind' : 'spitWind'; this.ht = 0; }
@@ -97,13 +177,13 @@ class Leviathan {
       }
       case 'spitWind': { this.headPos.lerp(tmp.copy(idle).add(tmp2.set(0, 1.2, 0)), Math.min(1, dt * 4)); jawOpen = 0.2 + this.ht * 0.6; if (this.ht > 0.8 / rate) { this.spit(P); this.hs = 'idle'; this.ht = 0; this.cool = 2.2 + Math.random() * 1.5; } break; }
       case 'lungeWind': {
-        const up = this.boatPt(5, 9, 9.5); this.headPos.lerp(up, Math.min(1, dt * 3)); jawOpen = 0.6; this.mEye.emissiveIntensity = 2.2 + this.ht * 4;
+        const up = this.D ? this.boatPt(5, 12.5, 16) : this.boatPt(5, 9, 9.5); this.headPos.lerp(up, Math.min(1, dt * 3)); jawOpen = 0.6; this.mEye.emissiveIntensity = 2.2 + this.ht * 4;
         if (this.ht < dt * 1.5) { A.sfx.roar?.(); A.toast('심해의 군주가 고개를 치켜든다 — 피해라! (C 구르기)', 'warn'); }
         if (this.ht > 1.15 / rate) { this.lungeTo.set(P.x, DECK + 0.9, P.z); this.lungeFrom = this.headPos.clone(); this.hs = 'lunge'; this.ht = 0; }
         break;
       }
       case 'lunge': {
-        const k = ease(clamp(this.ht / 0.38, 0, 1)); this.headPos.lerpVectors(this.lungeFrom, this.lungeTo, k); jawOpen = 0.9 - k * 0.8;
+        const k = ease(clamp(this.ht / (this.D ? 0.55 : 0.38), 0, 1)); this.headPos.lerpVectors(this.lungeFrom, this.lungeTo, k); jawOpen = 0.9 - k * 0.8;
         if (k >= 1) {
           const d = Math.hypot(P.x - this.lungeTo.x, P.z - this.lungeTo.z);
           if (d < 2.3) G.hurtPlayer(Math.round(34 * (G.mode?.enemyDmg || 1)), this.headPos, 1.6, this.pHead);
@@ -113,8 +193,9 @@ class Leviathan {
         }
         break;
       }
-      case 'stuck': { jawOpen = 0.1; this.headPos.y = lerp(this.headPos.y, DECK + 0.6, dt * 3); if (this.ht > 2.6) { this.hs = 'idle'; this.ht = 0; this.cool = 2 + Math.random() * 1.5; } break; }
+      case 'stuck': { jawOpen = 0.1; this.headPos.y = lerp(this.headPos.y, DECK + (this.D ? 1.1 : 0.6), dt * 3); if (this.ht > 2.6) { this.hs = 'idle'; this.ht = 0; this.cool = 2 + Math.random() * 1.5; } break; }
     }
+    if (this.D) this.dragonPose(dt, P); else {
     jaw.rotation.x = lerp(jaw.rotation.x, jawOpen, Math.min(1, dt * 10));
     this.head.position.copy(this.headPos);
     tmp.set(P.x, P.y + 1, P.z); if (this.hs === 'lunge' || this.hs === 'stuck') tmp.copy(this.lungeTo).add(tmp2.copy(this.lungeTo).sub(this.headPos).setY(0));
@@ -139,6 +220,7 @@ class Leviathan {
       M4.compose(tmp2.copy(p).add(new V(0, r * 0.92, 0)), Q.identity(), S.setScalar(lerp(1.2, 0.6, u) * nx)); this.spines.setMatrixAt(i, M4);
     }
     this.spines.instanceMatrix.needsUpdate = true;
+    }
     // ----- 촉수
     const busy = this.tent.filter(x => x.st === 'raise' || x.st === 'slam').length, maxBusy = this.angry ? 2 : 1;
     for (const tn of this.tent) this.tentUpdate(tn, dt, rate, busy < maxBusy);
@@ -149,6 +231,31 @@ class Leviathan {
       if (o.m.position.distanceTo(tmp.set(P.x, P.y + 1, P.z)) < 1.0) { G.hurtPlayer(Math.round(15 * (G.mode?.enemyDmg || 1)), o.m.position, 0.8, this.pHead); A.fx.burst(o.m.position.x, o.m.position.y, o.m.position.z, 16, 'water'); this.killOrb(i); continue; }
       if (o.m.position.y < 0.1 || o.t > 4) { A.fx.burst(o.m.position.x, 0.2, o.m.position.z, 12, 'water'); if (Math.hypot(o.m.position.x - vy.pos.x, o.m.position.z - vy.pos.z) < 2.5) this.hitBoat(10); this.killOrb(i); }
     }
+  }
+  dragonPose(dt, P) {
+    const D = this.D, hs = this.dead ? 'dead' : this.hs, t = this.t;
+    const T = { pitch: 0.05, wingUp: 0, fold: 0, flapA: 0.42, flapW: 2.4, roar: 0, reach: 0, struggle: 0 };
+    if (hs === 'rise') Object.assign(T, { pitch: -0.1, roar: 0.8, wingUp: 0.3, flapA: 0.5 });
+    else if (hs === 'lungeWind') Object.assign(T, { pitch: -0.35, roar: 1, wingUp: 0.5, flapA: 0.25, flapW: 3.2, reach: 0.3 });
+    else if (hs === 'lunge') Object.assign(T, { pitch: 0.85, fold: 0.8, flapA: 0.05, reach: 0.6 });
+    else if (hs === 'stuck') Object.assign(T, { pitch: 0.9, struggle: 1, flapA: 0.3, flapW: 4.5, wingUp: -0.2, reach: 0.5 });
+    else if (hs === 'spitWind') Object.assign(T, { pitch: -0.2, roar: 0.6 });
+    else if (hs === 'dead') Object.assign(T, { pitch: -0.8, fold: 0.6, flapA: 0.08, roar: 0.6 });
+    const pp = this.pp, kk = Math.min(1, dt * (hs === 'lunge' ? 10 : 4));
+    for (const k in pp) pp[k] = lerp(pp[k], T[k], kk);
+    this.dpitch = lerp(this.dpitch, T.pitch, Math.min(1, dt * (hs === 'lunge' ? 9 : 2.5)));
+    const R = D.g.position; let dy = Math.atan2(P.x - R.x, P.z - R.z) - this.dyaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.dyaw += dy * Math.min(1, dt * 2);
+    const hw = D.headWorld(tmp2); const look = Math.atan2(hw.y - (P.y + 1), Math.hypot(P.x - hw.x, P.z - hw.z) + 0.1) - this.dpitch;
+    D.pose({ t, flapW: pp.flapW, flapA: pp.flapA, wingUp: pp.wingUp, fold: pp.fold, roar: pp.roar, reach: pp.reach, struggle: pp.struggle, pitch: this.dpitch, yaw: this.dyaw, look: (hs === 'lunge' || hs === 'stuck') ? 0.2 : look });
+    D.g.updateMatrixWorld(true);
+    // 머리가 목표점에 오도록 몸 전체를 옮긴다
+    const bob = (hs === 'lunge' || hs === 'stuck') ? 0 : Math.sin(t * pp.flapW - 0.6) * 0.45 * pp.flapA / 0.42;
+    const want = tmp.copy(this.headPos); want.y += bob;
+    D.g.position.add(want.sub(D.headWorld(tmp2))); D.g.updateMatrixWorld(true);
+    this.pHead.pos.copy(D.headWorld(tmp2));
+    this.pHead.yaw = Math.atan2(P.x - this.pHead.pos.x, P.z - this.pHead.pos.z);
+    // 날갯짓에 이는 물보라
+    if (!this.dead && Math.sin(t * pp.flapW) > 0.98 && Math.random() < 0.3) A.fx.burst(R.x + (Math.random() - 0.5) * 8, 0.3, R.z + (Math.random() - 0.5) * 8, 10, 'water');
   }
   tentUpdate(tn, dt, rate, canAttack) {
     const P = A.player().pos, t = this.t, part = this.pT[tn.i];
@@ -191,7 +298,7 @@ class Leviathan {
   spit(P) {
     const n = this.angry ? 3 : 1;
     for (let i = 0; i < n; i++) {
-      const m = new THREE.Mesh(this.orbGeo, this.orbMat); m.position.copy(this.headPos).add(tmp.set(0, -0.3, 0)); A.scene.add(m);
+      const m = new THREE.Mesh(this.orbGeo, this.orbMat); if (this.D) { this.D.mouthWorld(m.position); m.scale.setScalar(1.6); } else m.position.copy(this.headPos).add(tmp.set(0, -0.3, 0)); A.scene.add(m);
       const tx = P.x + (i - (n - 1) / 2) * 2.2, tz = P.z, T = 1.0, d = new V(tx - m.position.x, 0, tz - m.position.z);
       const v = d.multiplyScalar(1 / T); v.y = ((P.y + 1) - m.position.y + 0.5 * 9 * T * T) / T;
       this.orbs.push({ m, v, t: 0 });
@@ -207,7 +314,7 @@ class Leviathan {
     for (const tn of this.tent) { tn.ring.visible = false; tn.st = 'under'; }
     for (let i = this.orbs.length - 1; i >= 0; i--) this.killOrb(i);
     A.toast('심해의 군주가 깊은 바다로 가라앉는다!', 'big good');
-    A.fx.burst(this.headPos.x, this.headPos.y, this.headPos.z, 60, 'water');
+    A.fx.burst(this.pHead.pos.x, this.pHead.pos.y, this.pHead.pos.z, 60, 'water');
   }
   dispose() {
     A.scene.remove(this.group); for (const tn of this.tent) A.scene.remove(tn.ring); for (let i = this.orbs.length - 1; i >= 0; i--) this.killOrb(i);
@@ -218,9 +325,9 @@ class Leviathan {
 
 // ---------- 항해
 export const Sea = {
-  init(g, api) { G = g; A = api; },
+  init(g, api) { G = g; A = api; setTimeout(loadDragon, 20000); },
   start() {
-    const c = G.canoeObj; if (!c || G.voyage) return;
+    const c = G.canoeObj; if (!c || G.voyage) return; loadDragon();
     const head = new V(c.position.x, 0, c.position.z).normalize();          // 섬 바깥쪽
     G.voyage = { pos: new V(c.position.x, 0, c.position.z), head, t: 0, hp: CANOE_HP, speed: 4.2, home: c.position.clone(), homeRot: c.rotation.y, shake: 0, mon: null, winT: -1 };
     c.rotation.y = Math.atan2(head.x, head.z);
@@ -237,7 +344,7 @@ export const Sea = {
     const vy = G.voyage; if (!vy) return;
     vy.t += dt;
     if (G.hp <= 0) { this.abort('dead'); return; }
-    if (!vy.mon && vy.t > 7) { vy.mon = new Leviathan(); A.toast('바다가 갈라진다 — 심해의 군주!', 'big warn'); vy.speed = 0.9; }
+    if (!vy.mon && vy.t > 7 && (dragonState >= 2 || vy.t > 25)) { vy.mon = new Leviathan(); A.toast('바다가 갈라진다 — 심해의 군주!', 'big warn'); vy.speed = 0.9; }
     const sp = vy.mon && !vy.mon.dead ? 0.9 : vy.speed;
     const dx = vy.head.x * sp * dt, dz = vy.head.z * sp * dt;
     vy.pos.x += dx; vy.pos.z += dz;
