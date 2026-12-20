@@ -387,7 +387,7 @@ export class Player {
     const m = skelClone(src);
     m.traverse(o => { if (o.userData && o.userData.real) this.real = true; });
     m.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); addRim(o.material);
-      if (this.real) { o.material.metalness = 0; o.material.envMapIntensity = 0.8; }
+      if (this.real) { o.material.metalness = 0; o.material.envMapIntensity = 0.8; if (/mh_lash|mh_brow/.test(o.material.name)) { o.material.transparent = false; o.material.alphaTest = 0; o.material.alphaHash = true; o.material.depthWrite = true; o.castShadow = false; } }
       else { const prev = o.material.onBeforeCompile; o.material.onBeforeCompile = (sh, r) => { prev(sh, r); skinPatch(sh, this.paintU); }; o.material.customProgramCacheKey = () => 'rimskin' + (this.paintU ? 'p' : ''); }
       this.mats.push(o.material); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
     const holder = new THREE.Group(); holder.add(m); this.tilt.add(holder); this.skin = holder;
