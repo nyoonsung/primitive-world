@@ -44,7 +44,7 @@ export const QUESTS = [
   { act: 3, title: '큰 카누', story: '남쪽 해변 선착장에서 바다를 건널 배를 짓는다.', target: 'dock', steps: [S('선착장에서 큰 카누 짓기 (E)', 1, g => g.canoe ? 1 : 0)], reward: { stew: 2 } },
   { act: 3, title: '봉화대', story: '언덕 정상에 불을 올리면 바다 건너 부족이 볼 것이다.', target: 'summit', steps: [S('언덕 정상 오르기', 1, g => g.stats.foundSummit ? 1 : 0), S('봉화대 세우기', 1, g => g.beacon ? 1 : 0)], reward: { potion: 2, stew: 2 } },
   { act: 3, title: '마지막 밤', story: '불을 올리면 섬의 모든 포식자가 몰려온다. 화산의 우두머리 검치호도.', target: 'summit', steps: [S('밤에 봉화 밝히기 (E)', 1, g => g.finale || g.won ? 1 : 0), S('새벽까지 지키기 또는 우두머리 처치', 1, g => g.won ? 1 : 0)] },
-  { act: 3, title: '귀환', story: '북소리가 들린다. 카누에 올라라.', target: 'dock', steps: [S('큰 카누에 오르기 (E)', 1, g => g.sailed ? 1 : 0)] },
+  { act: 3, title: '귀환', story: '북소리가 들린다. 카누에 올라라. 그러나 깊은 바다 밑에서 무언가가 깨어난다…', target: 'dock', steps: [S('카누를 타고 바다로 (E) — 심해의 군주를 쓰러뜨려라', 1, g => g.sailed ? 1 : 0)] },
 ];
 export const BEACON_COST = { wood: 20, stone: 15, hide: 4, claw: 1, iron_ingot: 2 };
 export const CANOE_COST = { plank: 40, rope: 16, leather: 8, sail: 1, scale: 1, iron_ingot: 4 };

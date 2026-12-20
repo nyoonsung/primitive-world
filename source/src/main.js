@@ -22,6 +22,7 @@ import { QUESTS, ACTS, BEACON_COST, CANOE_COST } from './quests.js';
 import * as Cloud from './cloud.js';
 import { Pet, PETS, PET_FOOD } from './pets.js';
 import { Ev } from './events.js';
+import { Sea } from './sea.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -178,6 +179,7 @@ function setupWorld() {
   builds = new Builds(G); G.builds = builds;
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
     player: () => player, openSheet: (html, m) => { G.modal = m || 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); const c = $('closeM'); if (c) c.onclick = closeModal; } });
+  Sea.init(G, { scene, fx, sfx, world, player: () => player, toast: (...a) => toast(...a), groundAt: (x, z) => builds.groundAt(x, z, 99), onWin: () => { checkQuest(); startEnding(); } });
   G.ambient = new Ambient(scene, world.time.u);
   // 바닥을 깐 곳엔 풀이 뚫고 올라오지 않게
   world.grassBlock = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); return builds.pieces.has(`c:${cx}:${cz}:0`) || builds.pieces.has(`r:${cx}:${cz}:0`); };
@@ -266,6 +268,7 @@ function freshStats() {
   return { got: {}, kills: {}, built: { wall: 0, floor: 0, ramp: 0, door: 0 }, builtMat: {}, placed: {}, crafted: {}, craftN: 0, deaths: 0, roof: false, shelteredBed: false, foundDen: false, foundSummit: false, foundLair: false, foundPeak: false, visited: {}, planted: 0, fuel: 0, time: 0 };
 }
 function resetRun() {
+  Sea.reset();
   for (const e of G.enemies) e.dispose(); G.enemies = [];
   for (const p of G.pets || []) p.dispose(); G.pets = [];
   Ev.clear();
@@ -311,7 +314,7 @@ function startGame(charId, save) {
 
 // ---------- 저장
 function writeSave() {
-  if (!player) return;
+  if (!player || G.voyage) return false;
   const d = {
     v: 3, char: G.charId, clock: G.clock, day: G.day, inv: G.inv, tools: G.tools, hotbar: G.hotbar, offs: G.offs, armors: G.armors, armor: G.armor, kits: G.kits, flags: G.flags, quest: G.quest, stats: G.stats,
     hp: G.hp, hunger: G.hunger, warm: G.warm, spawn: G.spawn, bossDead: G.bossDead, benchEver: G.benchEver, weaponPref: player.item, offhand: player.offItem,
@@ -621,7 +624,7 @@ function findInteract() {
   if (!B && Math.hypot(P.x - world.summit.x, P.z - world.summit.z) < 6) return { kind: 'beaconBuild', label: '봉화대 세우기 (' + costText(BEACON_COST) + ')' };
   if (Math.hypot(P.x - world.dock.x, P.z - (world.dock.z + 4)) < 7) {
     if (!G.canoe) return { kind: 'canoeBuild', label: '큰 카누 짓기 (' + costText(CANOE_COST) + ')' };
-    if (G.won) return { kind: 'sail', label: '카누에 올라 바다로 — 귀환' };
+    if (G.won && !G.voyage) return { kind: 'sail', label: '카누에 올라 바다로 — 귀환' };
     return { kind: 'canoeWait', label: '카누가 기다린다. 봉화를 올리고 마지막 밤을 넘겨라' };
   }
   { let bp = null, bd = 2.4; for (const p of G.pets) { if (p.mode === 'away') continue; const d = Math.hypot(p.pos.x - P.x, p.pos.z - P.z); if (d < bd) { bd = d; bp = p; } }
@@ -664,7 +667,7 @@ function interact() {
     case 'totem': openTotems(it.pl); break;
     case 'canoeBuild': if (!builds.canAfford(CANOE_COST)) { toast('재료 부족: ' + costText(CANOE_COST), 'warn'); break; } builds.pay(CANOE_COST); buildCanoe(); G.canoe = true; sfx.level(); toast('큰 카누가 완성됐다! 이제 봉화를 올릴 차례다.', 'big good'); renderInv(); writeSave(); break;
     case 'canoeWait': toast(it.label); break;
-    case 'sail': G.sailed = true; checkQuest(); startEnding(); break;
+    case 'sail': Sea.start(); break;
     case 'fire': if (G.inv.wood > 0) { G.inv.wood--; G.stats.fuel++; it.pl.fuel = Math.min(100, it.pl.fuel + 25); sfx.fire(); fx.burst(it.pl.x, it.pl.y + 0.5, it.pl.z, 10, 'spark'); renderInv(); } else toast('나무가 없다', 'warn'); break;
     case 'bench': openCraft(); break;
     case 'bed': trySleep(it.pl); break;
@@ -836,6 +839,7 @@ function recordBest(win) {
 
 // ---------- 밤의 습격자
 function nightSpawns(dt) {
+  if (G.voyage) return;
   if (G.finale) {
     G.reinforceT -= dt;
     if (G.reinforceT <= 0) {
@@ -899,6 +903,7 @@ function step(dt) {
 
   // --- 사망/부활
   if (G.respawnT >= 0) { G.respawnT -= dt; player.deadT += dt; if (G.respawnT < 0) respawn(); }
+  Sea.pre(dt);
   const alive = G.respawnT < 0;
 
   // --- 입력 처리 (단발)
@@ -964,11 +969,12 @@ function step(dt) {
   player.vel.x = lerp(player.vel.x, target.x, Math.min(1, dt * acc)); player.vel.z = lerp(player.vel.z, target.z, Math.min(1, dt * acc));
   const ox = P.x, oz = P.z;
   P.x += player.vel.x * dt; P.z += player.vel.z * dt;
-  if (H(P.x, P.z) < -1.3 && builds.groundAt(P.x, P.z, P.y) < -1.3) { P.x = ox; P.z = oz; }
+  if (!G.voyage && H(P.x, P.z) < -1.3 && builds.groundAt(P.x, P.z, P.y) < -1.3) { P.x = ox; P.z = oz; }
   world.collide(P, 0.4);
   builds.collide(P, 0.38, P.y, 1.7, false);
   // 수직
-  const ground = builds.groundAt(P.x, P.z, P.y);
+  if (G.voyage) Sea.clamp(P);
+  const ground = G.voyage ? Sea.deckY() : builds.groundAt(P.x, P.z, P.y);
   player.vy -= 24 * dt; P.y += player.vy * dt;
   if (P.y <= ground) { if (!player.onGround && player.vy < -14) { const fd = Math.round((-player.vy - 14) * 4); if (fd > 0) G.hurtPlayer(fd, null, 0); } P.y = ground; player.vy = 0; player.onGround = true; }
   else if (player.onGround && P.y - ground < 0.45 && player.vy <= 0) { P.y = ground; player.vy = 0; }
@@ -1786,6 +1792,7 @@ function dbgPlace(kind, a) {
   checkBed(); return 'ok';
 }
 G.Ev = Ev;
+G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEnding();
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
