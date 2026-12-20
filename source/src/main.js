@@ -35,6 +35,8 @@ const MODEL_NAMES = ['primal-human', 'heroine-caveman', 'weapon-wood-club', 'wea
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches;
 const quality = { low: coarse || params.has('low'), shadows: !params.has('low'), shadowSize: coarse ? 1024 : 2048 };
+// 터치 기기 중간 단계: 지오메트리는 가볍게, 후처리(빛 번짐·햇살·플레어)는 가벼운 판으로 켠다. 프레임이 못 버티면 자동으로 끈다
+quality.mid = coarse && !params.has('low') && !params.has('nopost');
 try { if (localStorage.getItem('primalwild.low') === '1') quality.low = true; } catch (e) { }
 quality.shadows = !quality.low || !coarse;
 
@@ -146,28 +148,29 @@ if (coarse) {
     if (G.state !== 'play') return;
     for (const t of e.changedTouches) {
       if (t.target.closest('.tb,[data-hb],#mapbox,#obj,#bar')) continue;
-      if (t.clientX < innerWidth * 0.45 && touch.id === null) { touch.id = t.identifier; touch.ox = t.clientX; touch.oy = t.clientY; joy.style.display = 'block'; joy.style.left = (t.clientX - 60) + 'px'; joy.style.top = (t.clientY - 60) + 'px'; }
+      if (t.clientX < innerWidth * 0.45 && touch.id === null) { touch.id = t.identifier; touch.ox = t.clientX; touch.oy = t.clientY; joy.classList.remove('idle'); const jr = $('touch').getBoundingClientRect(), jh = joy.offsetWidth / 2; joy.style.left = (t.clientX - jr.left - jh) + 'px'; joy.style.top = (t.clientY - jr.top - jh) + 'px'; }
       else if (touch.look === null) { touch.look = t.identifier; touch.lx = t.clientX; touch.ly = t.clientY; }
     }
   }, { passive: true });
   addEventListener('touchmove', (e) => {
     for (const t of e.changedTouches) {
-      if (t.identifier === touch.id) { const dx = t.clientX - touch.ox, dy = t.clientY - touch.oy, L = Math.min(50, Math.hypot(dx, dy)), a = Math.atan2(dy, dx); touch.move.x = Math.cos(a) * L / 50; touch.move.y = Math.sin(a) * L / 50; joy.firstElementChild.style.transform = `translate(${Math.cos(a) * L}px,${Math.sin(a) * L}px)`; }
+      if (t.identifier === touch.id) { const dx = t.clientX - touch.ox, dy = t.clientY - touch.oy, L = Math.min(50, Math.hypot(dx, dy)), a = Math.atan2(dy, dx); touch.move.x = Math.cos(a) * L / 50; touch.move.y = Math.sin(a) * L / 50; joy.querySelector('i').style.transform = `translate(${Math.cos(a) * L}px,${Math.sin(a) * L}px)`; }
       if (t.identifier === touch.look) { mouse.dx += (t.clientX - touch.lx) * 1.6; mouse.dy += (t.clientY - touch.ly) * 1.6; touch.lx = t.clientX; touch.ly = t.clientY; }
     }
   }, { passive: true });
-  const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === touch.id) { touch.id = null; touch.move.x = touch.move.y = 0; joy.style.display = 'none'; joy.firstElementChild.style.transform = ''; } if (t.identifier === touch.look) touch.look = null; } };
+  const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === touch.id) { touch.id = null; touch.move.x = touch.move.y = 0; joy.classList.add('idle'); joy.style.left = joy.style.top = ''; joy.querySelector('i').style.transform = ''; } if (t.identifier === touch.look) touch.look = null; } };
   addEventListener('touchend', end); addEventListener('touchcancel', end);
   document.querySelectorAll('.tb').forEach(b => {
     const a = b.dataset.a;
     b.addEventListener('touchstart', (e) => {
-      e.preventDefault();
+      e.preventDefault(); b.classList.add('down');
       if (a === 'attack') { mouse.l = true; pressed.add('Mouse0'); }
       else if (a === 'sprint') { touch.sprint = !touch.sprint; b.classList.toggle('on', touch.sprint); }
       else pressed.add({ dodge: 'KeyC', interact: 'KeyE', eat: 'KeyQ', craft: 'Tab', build: 'KeyB', jump: 'Space', pause: 'Escape', off: 'KeyG', block: 'Mouse2' }[a]);
       if (a === 'block') { if (G.buildMode) { pressed.delete('Mouse2'); pressed.add('KeyX'); } else mouse.r = true; }
     });
-    b.addEventListener('touchend', (e) => { e.preventDefault(); if (a === 'attack') mouse.l = false; if (a === 'block') mouse.r = false; });
+    b.addEventListener('touchcancel', () => { b.classList.remove('down'); if (a === 'attack') mouse.l = false; if (a === 'block') mouse.r = false; });
+    b.addEventListener('touchend', (e) => { e.preventDefault(); b.classList.remove('down'); if (a === 'attack') mouse.l = false; if (a === 'block') mouse.r = false; });
   });
 }
 
@@ -197,6 +200,21 @@ if (coarse) {
   // 핀치 확대·길게 눌러 메뉴 막기 (iOS)
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+// 터치 버튼 상태: 공격 버튼은 든 무기 그림, E는 쓸 것이 있으면 빛남, 구르기 테두리는 기력
+const TH = { atk: null, e: null, st: -1, bm: null };
+function touchHud() {
+  const atk = document.querySelector('.tb.big'); if (!atk) return;
+  const key = G.buildMode ? (G.demoMode ? 'demo' : 'build') : player.item;
+  if (key !== TH.atk) {
+    TH.atk = key; const E = EQUIP[player.item], W = E && WEAPONS[E.base];
+    atk.querySelector('.wi').innerHTML = G.buildMode ? (G.demoMode ? '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20l9-9"/><path d="M11 5l5-2 5 5-2 5-3-3-3 1z"/></svg>' : '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>') : (ICON[player.item] || (W && ICON[W.icon]) || ICON.fist || '');
+    atk.querySelector('.l').textContent = G.buildMode ? (G.demoMode ? '철거' : '설치') : (W && W.style === 'bow' ? '쏘기' : '공격');
+  }
+  const ready = !!interactTarget;
+  if (ready !== TH.e) { TH.e = ready; const e = document.querySelector('.tb.e'); e.classList.toggle('ready', ready); e.querySelector('.l').textContent = ready ? '사용' : '채집'; }
+  const st = Math.round(G.st / G.maxSt * 40) / 40;
+  if (st !== TH.st) { TH.st = st; document.querySelector('.tb.ring').style.setProperty('--p', st); }
 }
 // 전체 화면 + 가로 고정 (안드로이드). iOS 사파리는 '홈 화면에 추가'로 전체 화면
 function goFull() {
@@ -257,6 +275,8 @@ function dynRes() {
   let s = DR.scale;
   if (DR.ema > 1 / 42) s = Math.max(0.65, s - 0.1); else if (DR.ema < 1 / 56) s = Math.min(1, s + 0.05);
   if (s !== DR.scale) { DR.scale = s; const pr = Math.max(0.5, prCap() * s); renderer.setPixelRatio(pr); }
+  DR.slow = (s <= 0.65 && DR.ema > 1 / 38) ? (DR.slow || 0) + 1 : 0;
+  if (DR.slow >= 4 && quality.mid && !quality.noPost) { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
 }
 // 동물: 안개 너머는 숨기고, 가까운 것만 그림자
 function cullActors() {
@@ -275,15 +295,14 @@ function renderFrame() {
   if (world) { world.cull(camera); cullActors(); }
   if (G.ambient && G.player) {
     const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
-    if (!quality.low) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
+    if (!quality.low || quality.mid) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
   }
   dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
-  if (!quality.low && world) {
-    if (!post) { try { post = new Post(renderer); } catch (e) { quality.noPost = true; } }
-  }
-  if (post && !quality.low && !quality.noPost && world) {
+  const usePost = (!quality.low || quality.mid) && !quality.noPost && world;
+  if (usePost && !post) { try { post = new Post(renderer, quality.low); } catch (e) { quality.noPost = true; } }
+  if (post && usePost) {
     if (renderer.toneMapping !== THREE.NoToneMapping) renderer.toneMapping = THREE.NoToneMapping;
     const night = G.night || 0, golden = world.skyU.golden.value;
     const moonUp = night > 0.5;
@@ -291,6 +310,7 @@ function renderFrame() {
       sunWorld: moonUp ? world.skyU.moonDir.value : world.skyU.sunDir.value,
       sunCol: moonUp ? new THREE.Color(0.35, 0.45, 0.7) : world.sun.color,
       exposure: renderer.toneMappingExposure, shaft: moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: 0.22 + night * 0.12, time: performance.now() / 1000,
+      flare: moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: 0.16 + night * 0.28, golden, night, ca: 0.012,
     });
   } else {
     if (renderer.toneMapping !== THREE.ACESFilmicToneMapping) renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1260,7 +1280,7 @@ function giveTool(k) {
 }
 function toggleBuild() {
   G.buildMode = !G.buildMode; builds.showGhost(null); G.demoMode = false; showDemolish(null);
-  toast(G.buildMode ? (coarse ? '건축 모드 — 공격 버튼으로 설치 · 아래 칸에서 건축물·재료·철거 선택 · 건축 버튼으로 나가기' : '건축 모드 — 좌클릭 설치 · 우클릭 길게 철거(재료 회수) · R 재료 · B 나가기') : '건축 모드 종료'); document.querySelectorAll('[data-a=block]').forEach(b => b.textContent = G.buildMode ? '철거' : '막기');
+  toast(G.buildMode ? (coarse ? '건축 모드 — 공격 버튼으로 설치 · 아래 칸에서 건축물·재료·철거 선택 · 건축 버튼으로 나가기' : '건축 모드 — 좌클릭 설치 · 우클릭 길게 철거(재료 회수) · R 재료 · B 나가기') : '건축 모드 종료'); document.querySelectorAll('[data-a=block] .l').forEach(b => b.textContent = G.buildMode ? '철거' : '막기');
   renderHotbar();
 }
 function eat() {
@@ -1569,6 +1589,7 @@ function updHud(dt) {
   $('zone').textContent = ZONE_NAME[zoneAt(player.pos.x, player.pos.z)];
   // 상호작용 안내
   interactTarget = G.buildMode || G.respawnT >= 0 ? null : findInteract();
+  if (coarse) touchHud();
   const pe = $('prompt');
   if (G.buildMode && G.demolish && (G.demoMode || mouse.r)) { pe.classList.remove('hide'); const d = G.demolish; pe.innerHTML = d.locked ? esc(d.locked) : `<b style="color:#ff7a60">철거</b> ${esc(d.name)}${Object.keys(d.back).length ? ' · 회수 ' + esc(costText(d.back)) : d.kit ? ' · 키트 회수' : ''} · ${G.demoMode ? (coarse ? '공격 버튼' : '좌클릭') : '우클릭'} 길게${G.demolishT > 0 ? ' ' + Math.round(G.demolishT / DEMOLISH_HOLD * 100) + '%' : ''}`; }
   else if (G.buildMode && G.buildTarget) { pe.classList.remove('hide'); const k = buildSlots()[G.buildSlot] || 'wall'; const cost = slotCost(k); pe.innerHTML = `${esc(PLACE[k] ? PLACE[k].name : PIECES[k].name)} · ${esc(costText(cost))}${G.buildTarget.L ? ` · ${G.buildTarget.L + 1}층` : ''}`; }
