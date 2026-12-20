@@ -210,6 +210,120 @@ function windify(mat, time, amp = 0.12, camFade = false) {
   };
 }
 
+
+// ---- 자원 식물·돌 (고퀄리티, 인스턴스용)
+function smallWind(mat, time, amp, key) {
+  const prev = mat.onBeforeCompile;
+  mat.customProgramCacheKey = () => 'swind' + key;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    sh.uniforms.time = time;
+    sh.vertexShader = 'uniform float time;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 ipw = instanceMatrix * vec4(0.0,0.0,0.0,1.0);
+      float sww = sin(time*1.7 + ipw.x*0.31 + ipw.z*0.23) + sin(time*3.1 + ipw.z*0.7)*0.3;
+      float hh = pow(max(position.y, 0.0), 1.5);
+      transformed.x += sww * ${amp.toFixed(3)} * hh; transformed.z += sww * ${(amp * 0.6).toFixed(3)} * hh;`);
+  };
+}
+function sphereUV(g, k = 0.7) { const p = g.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * k + p.getY(i) * 0.35, p.getZ(i) * k + p.getY(i) * 0.3); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); return g; }
+// 잎 카드 덤불: 바깥을 향한 잎 판 + 구형 법선(부드러운 덩어리 음영) + 아래쪽 그늘
+function makeBush() {
+  const parts = []; let seed = 7; const rr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 40; i++) {
+    const a = rr() * Math.PI * 2, el = (rr() * 0.9 - 0.15) * Math.PI / 2;
+    const dir = new THREE.Vector3(Math.cos(el) * Math.cos(a), Math.sin(el), Math.cos(el) * Math.sin(a));
+    const sz = 0.55 + rr() * 0.35;
+    const g = new THREE.PlaneGeometry(sz, sz);
+    { const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, 0.07 + uv.getX(k) * 0.74, 0.13 + uv.getY(k) * 0.74); }
+    const c = new THREE.Vector3(dir.x * 0.62, 0.58 + dir.y * 0.42, dir.z * 0.62);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().add(new THREE.Vector3((rr() - 0.5) * 0.8, 0.3, (rr() - 0.5) * 0.8)).normalize());
+    g.applyQuaternion(q); g.translate(c.x, c.y, c.z);
+    const p = g.attributes.position, n = g.attributes.normal, col = [];
+    for (let k = 0; k < p.count; k++) {
+      const v = new THREE.Vector3(p.getX(k), p.getY(k) - 0.55, p.getZ(k)).normalize(); n.setXYZ(k, v.x, v.y * 0.8 + 0.2, v.z);
+      const ao = 0.42 + 0.58 * Math.min(1, Math.max(0, p.getY(k) / 1.15)); col.push(ao * (0.9 + rr() * 0.2), ao, ao * 0.9);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); parts.push(g);
+  }
+  return mergeGeometries(parts);
+}
+function makeBerries() {
+  const parts = []; let seed = 3; const rr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let c = 0; c < 15; c++) {
+    const a = c * 2.39 + rr(), el = (rr() * 0.75 - 0.1) * Math.PI / 2;
+    const cx = Math.cos(el) * Math.cos(a) * 0.68, cy = 0.58 + Math.sin(el) * 0.45, cz = Math.cos(el) * Math.sin(a) * 0.68;
+    for (let b = 0; b < 3 + (c % 3); b++) {
+      const g = new THREE.SphereGeometry(0.038 + rr() * 0.016, 8, 6);
+      g.translate(cx + (rr() - 0.5) * 0.08, cy + (rr() - 0.5) * 0.08 - b * 0.02, cz + (rr() - 0.5) * 0.08); parts.push(g);
+    }
+  }
+  return mergeGeometries(parts);
+}
+// 섬유 풀: 휘어진 가늘고 긴 잎 + 끝은 마른 짚색, 몇 가닥엔 씨앗 이삭
+function makeFiber() {
+  const parts = []; let seed = 11; const rr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const base = new THREE.Color(0.2, 0.3, 0.1), mid = new THREE.Color(0.42, 0.55, 0.2), tip = new THREE.Color(0.82, 0.72, 0.42);
+  for (let i = 0; i < 36; i++) {
+    const yaw = rr() * Math.PI * 2, h = 0.75 + rr() * 0.85, lean = 0.12 + rr() * 0.5, w = 0.045 + rr() * 0.035, SEG = 6;
+    const pos = [], col = [], nrm = [], idx = [];
+    const ox = (rr() - 0.5) * 0.25, oz = (rr() - 0.5) * 0.25;
+    for (let k = 0; k <= SEG; k++) {
+      const t = k / SEG, y = t * h, off = lean * t * t * h, ww = w * (1 - t * 0.92);
+      const cx = ox + Math.cos(yaw) * off, cz = oz + Math.sin(yaw) * off;
+      const px = -Math.sin(yaw) * ww, pz = Math.cos(yaw) * ww;
+      pos.push(cx - px, y, cz - pz, cx + px, y, cz + pz);
+      const c = t < 0.5 ? base.clone().lerp(mid, t * 2) : mid.clone().lerp(tip, (t - 0.5) * 2);
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      const nn = new THREE.Vector3(Math.cos(yaw) * 0.5, 1, Math.sin(yaw) * 0.5).normalize(); nrm.push(nn.x, nn.y, nn.z, nn.x, nn.y, nn.z);
+      if (k < SEG) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+    parts.push(g.toNonIndexed());
+    if (i % 4 === 0) {   // 씨앗 이삭
+      const sh = new THREE.CylinderGeometry(0.018, 0.012, 0.22, 5).toNonIndexed(); const tx = ox + Math.cos(yaw) * lean * h, tz = oz + Math.sin(yaw) * lean * h;
+      sh.rotateZ(Math.cos(yaw) * -0.5); sh.rotateX(Math.sin(yaw) * 0.5); sh.translate(tx, h + 0.06, tz);
+      const cc = []; for (let k = 0; k < sh.attributes.position.count; k++) cc.push(0.72, 0.6, 0.34); sh.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); sh.deleteAttribute('uv'); parts.push(sh);
+    }
+  }
+  return mergeGeometries(parts);
+}
+function cubeUV(g, k) {
+  g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+    n.subVectors(c, b).cross(a.clone().sub(b)); const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    for (let j = 0; j < 3; j++) { const v = [a, b, c][j]; let u, w;
+      if (ay >= ax && ay >= az) { u = v.x; w = v.z; } else if (ax >= az) { u = v.z; w = v.y; } else { u = v.x; w = v.y; }
+      uv[(i + j) * 2] = u * k; uv[(i + j) * 2 + 1] = w * k; }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g;
+}
+function makeStonePile() {
+  const parts = [];
+  for (let i = 0; i < 5; i++) {
+    const r = 0.22 + (i % 3) * 0.07; const g = jitter(mergeVertices(new THREE.IcosahedronGeometry(r, 1)), 0.22, 40 + i * 7);
+    g.scale(1.15, 0.72, 1); const a = i * 1.37; g.translate(Math.cos(a) * (i ? 0.42 : 0), r * 0.55, Math.sin(a) * (i ? 0.42 : 0)); g.computeVertexNormals(); parts.push(cubeUV(g, 2.4));
+  }
+  return mergeGeometries(parts);
+}
+function makeOreRock() {
+  const g = jitter(mergeVertices(new THREE.IcosahedronGeometry(0.9, 2)), 0.2, 21); g.scale(1.15, 0.72, 1.05); g.translate(0, 0.42, 0); g.computeVertexNormals(); return cubeUV(g, 1.2);
+}
+function makeNuggets() {
+  const parts = []; let seed = 5; const rr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let v = 0; v < 4; v++) {
+    const a0 = v * 1.6 + rr() * 0.5, tilt = (rr() - 0.5) * 0.8;
+    for (let i = 0; i < 7; i++) {
+      const a = a0 + (i - 3) * 0.16, el = 0.15 + (i - 3) * tilt * 0.14 + rr() * 0.25;
+      const d = new THREE.Vector3(Math.cos(a) * Math.cos(el) * 1.15, Math.sin(el) * 0.72, Math.sin(a) * Math.cos(el) * 1.05).multiplyScalar(0.86);
+      const g = jitter(new THREE.IcosahedronGeometry(0.07 + rr() * 0.08, 0), 0.4, 60 + v * 10 + i); g.scale(1.3, 0.75, 1);
+      g.translate(d.x, 0.42 + d.y, d.z); parts.push(g.index ? g.toNonIndexed() : g);
+    }
+  }
+  return mergeGeometries(parts.map(g => { g.deleteAttribute('uv'); return g; }));
+}
+
 export class World {
   constructor(scene, quality, tex) {
     this.scene = scene; this.q = quality; this.tex = tex || {};
@@ -414,11 +528,11 @@ export class World {
     { const p = rockGeo.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rockGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
     const smallRocks = [];
     for (let i = 0; i < 4; i++) { const g = jitter(new THREE.DodecahedronGeometry(0.32 + i * 0.05, 0), 0.25, i * 3); g.translate(Math.cos(i * 1.7) * 0.45, 0.18, Math.sin(i * 1.7) * 0.45); smallRocks.push(g); }
-    const stoneGeo = mergeGeometries(smallRocks.map(g => g.index ? g.toNonIndexed() : g));
-    const bushGeo = jitter(new THREE.IcosahedronGeometry(0.8, 1), 0.3, 9); bushGeo.translate(0, 0.6, 0); bushGeo.scale(1.1, 0.8, 1.1);
+    const stoneGeo = makeStonePile();
+    const bushGeo = makeBush();
     const berries = [];
     for (let i = 0; i < 9; i++) { const a = i * 2.4, y = 0.35 + (i % 3) * 0.25; const g = new THREE.SphereGeometry(0.11, 6, 5); g.translate(Math.cos(a) * 0.78, y, Math.sin(a) * 0.78); berries.push(g); }
-    const berryGeo = mergeGeometries(berries);
+    const berryGeo = makeBerries();
     const herbParts = [];
     for (let i = 0; i < 6; i++) { const g = new THREE.ConeGeometry(0.07, 0.65, 4); g.translate(0, 0.32, 0); g.rotateZ(Math.cos(i * 1.1) * 0.5); g.rotateY(i * 1.05); herbParts.push(g); }
     const fl = new THREE.SphereGeometry(0.1, 6, 5); fl.translate(0, 0.72, 0); herbParts.push(fl);
@@ -426,7 +540,7 @@ export class World {
 
     const fiberParts = [];
     for (let i = 0; i < 7; i++) { const g = new THREE.ConeGeometry(0.05, 1.3 + (i % 3) * 0.25, 3); g.translate(0, 0.65, 0); g.rotateZ(Math.cos(i * 1.3) * 0.35); g.rotateY(i * 0.9); fiberParts.push(g.index ? g.toNonIndexed() : g); }
-    const fiberGeo = mergeGeometries(fiberParts);
+    const fiberGeo = makeFiber();
     const obsGeo = jitter(new THREE.OctahedronGeometry(0.8, 0), 0.25, 11); obsGeo.scale(0.8, 1.4, 0.8); obsGeo.translate(0, 0.6, 0);
     const std = (o) => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.9 }, o));
     const counts = { tree: 1150, rock: 420, stone: 120, bush: 80, herb: 50, fiber: 100, obs: 16 };
@@ -434,11 +548,11 @@ export class World {
       trunk: new THREE.InstancedMesh(trunkGeo, this.tex.bark ? std({ color: 0xe0c4a4, map: this.tex.bark.d, normalMap: this.tex.bark.n, roughnessMap: this.tex.bark.r }) : std({ color: 0x6b4a2e }), counts.tree),
       pine: new THREE.InstancedMesh(pineGeo, std({ color: 0xffffff, map: needleTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 }), counts.tree),
       oak: new THREE.InstancedMesh(oakGeo, std({ color: 0xffffff, map: leafTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.8 }), counts.tree),
-      rock: new THREE.InstancedMesh(rockGeo, this.tex.stone ? std({ color: 0xffffff, map: this.tex.stone.d, normalMap: this.tex.stone.n, roughnessMap: this.tex.stone.r }) : std({ color: 0xffffff, flatShading: true }), counts.rock),
-      stone: new THREE.InstancedMesh(stoneGeo, std({ color: 0xb8b2a6, flatShading: true }), counts.stone),
-      bush: new THREE.InstancedMesh(bushGeo, std({ color: 0xffffff, flatShading: true }), counts.bush),
-      berry: new THREE.InstancedMesh(berryGeo, std({ color: 0xd0213f, roughness: 0.4, emissive: 0x400010 }), counts.bush),
-      fiber: new THREE.InstancedMesh(fiberGeo, std({ color: 0xffffff, flatShading: true }), counts.fiber),
+      rock: new THREE.InstancedMesh(rockGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff, flatShading: true }), counts.rock),
+      stone: new THREE.InstancedMesh(stoneGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xe8e2d8, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xb8b2a6 }), counts.stone),
+      bush: new THREE.InstancedMesh(bushGeo, std({ color: 0xffffff, map: leafTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78 }), counts.bush),
+      berry: new THREE.InstancedMesh(berryGeo, std({ color: 0xb0122e, roughness: 0.22, emissive: 0x2a0008, envMapIntensity: 1.0 }), counts.bush),
+      fiber: new THREE.InstancedMesh(fiberGeo, std({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, roughness: 0.82 }), counts.fiber),
       obs: new THREE.InstancedMesh(obsGeo, std({ color: 0x1a1424, roughness: 0.15, metalness: 0.3, flatShading: true, emissive: 0x2a0a40, emissiveIntensity: 0.5 }), counts.obs),
       herb: new THREE.InstancedMesh(herbGeo, std({ color: 0x9be05a, emissive: 0x3d7a10, emissiveIntensity: 0.8 }), counts.herb),
     };
@@ -449,8 +563,10 @@ export class World {
     }
     for (const k in this.im) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'herb'; m.receiveShadow = true; this.scene.add(m); }
     this.im.oak.castShadow = this.im.pine.castShadow = true;
-    for (const k of ['pine', 'oak', 'bush', 'rock', 'stone', 'herb', 'berry']) this.im[k].material.envMapIntensity = 0.35;
+    if (this.q.low) this.im.fiber.castShadow = false;
+    for (const k of ['pine', 'oak', 'bush', 'rock', 'stone', 'herb']) this.im[k].material.envMapIntensity = 0.35; this.im.berry.material.envMapIntensity = 0.8;
     windify(this.im.pine.material, this.time.u, 0.05, true); windify(this.im.oak.material, this.time.u, 0.06, true);
+    smallWind(this.im.fiber.material, this.time.u, 0.07, 'fiber'); smallWind(this.im.bush.material, this.time.u, 0.025, 'bush');
 
     const col = new THREE.Color();
     const place = (n, pred, minR) => {
@@ -512,7 +628,7 @@ export class World {
     for (const b of bushes.slice(0, counts.bush)) {
       const i = this.im.bush.count++; this.im.berry.count++;
       const node = { type: 'berry', x: b.x, z: b.z, y: H(b.x, b.z), charges: 1, max: 1, timer: 0, regrow: 55, r: 0.9, idx: i };
-      this.im.bush.setColorAt(i, col.setHSL(0.27 + rnd() * 0.06, 0.5, 0.25 + rnd() * 0.08));
+      this.im.bush.setColorAt(i, col.setHSL(0.24 + rnd() * 0.08, 0.35, 0.62 + rnd() * 0.12));
       M4.compose(V.set(b.x, node.y, b.z), Q.setFromAxisAngle(UP, rnd() * 6), S.setScalar(0.9 + rnd() * 0.4));
       node.mat = M4.clone();
       this.im.bush.setMatrixAt(i, M4);
@@ -531,7 +647,7 @@ export class World {
     fibers.unshift({ x: 12, z: 14 }, { x: -18, z: -6 }, { x: 6, z: -17 });
     for (const f of fibers.slice(0, counts.fiber)) {
       const node = { type: 'fiber', x: f.x, z: f.z, y: H(f.x, f.z), charges: 1, max: 1, timer: 0, regrow: 45, r: 0.6, idx: this.im.fiber.count++, rot: rnd() * 6 };
-      this.im.fiber.setColorAt(node.idx, col.setHSL(0.17 + rnd() * 0.05, 0.45, 0.42 + rnd() * 0.1));
+      this.im.fiber.setColorAt(node.idx, col.setHSL(0.15 + rnd() * 0.06, 0.25, 0.82 + rnd() * 0.12));
       this.setFiber(node, true); this.nodes.push(node); this.nodeGrid.add(node);
     }
     // 흑요석 (동쪽 언덕 깊은 곳)
@@ -541,9 +657,9 @@ export class World {
       this.setObs(node, true); this.nodes.push(node); this.nodeGrid.add(node);
     }
     // ---- 광석·점토·버섯·둥지 (범용 노드)
-    const oreRockGeo = jitter(new THREE.DodecahedronGeometry(0.9, 1), 0.25, 21); oreRockGeo.scale(1.1, 0.75, 1.1); oreRockGeo.translate(0, 0.45, 0);
+    const oreRockGeo = makeOreRock();
     const gems = []; for (let i = 0; i < 6; i++) { const g = new THREE.OctahedronGeometry(0.22 + (i % 3) * 0.06, 0); g.scale(0.7, 1.6, 0.7); const a = i * 1.05; g.rotateZ(Math.cos(a) * 0.5); g.translate(Math.cos(a) * 0.62, 0.55 + (i % 2) * 0.2, Math.sin(a) * 0.62); gems.push(g.index ? g.toNonIndexed() : g); }
-    const gemGeo = mergeGeometries(gems);
+    const gemGeo = makeNuggets();
     const clayGeo = jitter(new THREE.SphereGeometry(0.8, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.2, 31); clayGeo.scale(1.3, 0.5, 1.1);
     const mushParts = []; for (let i = 0; i < 4; i++) { const st = new THREE.CylinderGeometry(0.05, 0.07, 0.3, 6); st.translate(Math.cos(i * 1.6) * 0.3, 0.15, Math.sin(i * 1.6) * 0.3); const cap = new THREE.SphereGeometry(0.17, 8, 5, 0, 6.3, 0, 1.6); cap.translate(Math.cos(i * 1.6) * 0.3, 0.3, Math.sin(i * 1.6) * 0.3); mushParts.push(st.toNonIndexed(), cap.toNonIndexed()); }
     const mushGeo = mergeGeometries(mushParts.map(g => { g.deleteAttribute('uv'); return g; }));
@@ -557,8 +673,8 @@ export class World {
       mushroom: { n: 60, geo: 'mush', zones: { forest: 1, swamp: 0.6, snow: 0.15 }, tier: 0, regrow: 90, charges: 1 },
       nest: { n: 36, geo: 'nest', zones: { forest: 0.6, meadow: 0.5, hills: 0.4, beach: 0.6, snow: 0.3 }, tier: 0, regrow: 150, charges: 1 },
     };
-    this.im.oreRock = new THREE.InstancedMesh(oreRockGeo, std({ color: 0xffffff, flatShading: true }), 200);
-    this.im.oreGem = new THREE.InstancedMesh(gemGeo, std({ color: 0xffffff, roughness: 0.3, metalness: 0.4, flatShading: true, emissive: 0x222222 }), 200);
+    this.im.oreRock = new THREE.InstancedMesh(oreRockGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff }), 200);
+    this.im.oreGem = new THREE.InstancedMesh(gemGeo, std({ color: 0xffffff, roughness: 0.3, metalness: 0.6, flatShading: true, emissive: 0x201810, envMapIntensity: 1.4 }), 200);
     this.im.clay = new THREE.InstancedMesh(clayGeo, std({ color: 0xa8603c, roughness: 0.8 }), 40);
     this.im.mush = new THREE.InstancedMesh(mushGeo, std({ color: 0xd04a30, roughness: 0.6, emissive: 0x200800 }), 60);
     this.im.nest = new THREE.InstancedMesh(nestGeo, std({ color: 0x8a6a40, roughness: 1 }), 40);
@@ -568,7 +684,7 @@ export class World {
       const pts = place(D.n, (x, z, zn, h) => h > (D.minH ?? 0.3) && h < (D.maxH ?? 99) && Math.hypot(x, z) > 22 && rnd() < (D.zones[zn] || 0), 4);
       for (const p of pts) {
         const node = { type, x: p.x, z: p.z, y: H(p.x, p.z), charges: D.charges, max: D.charges, timer: 0, regrow: D.regrow, r: D.geo === 'ore' ? 1.0 : 0.6, tier: D.tier, rot: rnd() * 6, gen: D.geo, s: 0.8 + rnd() * 0.5 };
-        if (D.geo === 'ore') { node.idx = this.im.oreRock.count++; node.idx2 = this.im.oreGem.count++; this.im.oreRock.setColorAt(node.idx, col.setHSL(0.08, 0.06, 0.32 + rnd() * 0.12)); this.im.oreGem.setColorAt(node.idx2, col.set(D.col)); this.grid.add({ x: p.x, z: p.z, r: 0.7, node }); }
+        if (D.geo === 'ore') { node.idx = this.im.oreRock.count++; node.idx2 = this.im.oreGem.count++; this.im.oreRock.setColorAt(node.idx, col.setHSL(0.07, 0.03, 0.62 + rnd() * 0.12)); this.im.oreGem.setColorAt(node.idx2, col.set(D.col)); this.grid.add({ x: p.x, z: p.z, r: 0.7, node }); }
         else node.idx = this.im[D.geo].count++;
         this.setGen(node, true); this.nodes.push(node); this.nodeGrid.add(node);
       }

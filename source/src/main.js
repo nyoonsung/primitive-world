@@ -101,7 +101,7 @@ async function loadTextures() {
     T.terrD = mk(d, true); T.terrN = mk(n, false);
     const L = new THREE.TextureLoader();
     const set = async (k, rep) => { const [dd, nn, rr] = await Promise.all(['d', 'n', 'r'].map(s => L.loadAsync(`tex/${k}_${s}.webp`))); dd.colorSpace = THREE.SRGBColorSpace; for (const t of [dd, nn, rr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (rep) t.repeat.set(...rep); } return { d: dd, n: nn, r: rr }; };
-    [T.bark, T.wood, T.stone] = await Promise.all([set('bark_brown_01', [1, 3]), set('wood_planks'), set('stone_wall')]);
+    [T.bark, T.wood, T.stone, T.rock] = await Promise.all([set('bark_brown_01', [1, 3]), set('wood_planks'), set('stone_wall'), set('rock_face_03')]);
     T.sky = await L.loadAsync('tex/sky.jpg'); T.sky.colorSpace = THREE.SRGBColorSpace; T.sky.mapping = THREE.EquirectangularReflectionMapping;
   } catch (e) { console.warn('텍스처 로드 실패 — 절차적 질감 사용', e); }
   G.tex = T;
