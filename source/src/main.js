@@ -896,6 +896,7 @@ function recordBest(win) {
 
 // ---------- 밤의 습격자
 function nightSpawns(dt) {
+  if (G.arena) return;   // 우두머리와 싸우는 동안엔 새 짐승이 나타나지 않는다
   if (G.voyage) return;
   if (G.finale) {
     G.reinforceT -= dt;
@@ -1155,6 +1156,14 @@ function step(dt) {
       }
     }
     if (pl.dur <= 0) { builds.removePlace(pl); toast('함정이 부서졌다'); break; }
+  }
+  // 우두머리 싸움터: 보스가 플레이어와 싸우는 중이면 둘 사이를 감싸는 원 안으로 다른 짐승이 못 들어온다 (마지막 밤 습격은 제외)
+  {
+    const b = G.boss;
+    if (b && !b.dead && b.isBoss && !b.raider && !G.finale && !G.voyage && b.aggro && b.state !== 'return' && G.playerAlive() && Math.hypot(b.pos.x - P.x, b.pos.z - P.z) < 40) {
+      const ar = G.arena || (G.arena = { x: 0, z: 0, R: 16 });
+      ar.x = (b.pos.x + P.x) / 2; ar.z = (b.pos.z + P.z) / 2; ar.R = Math.max(16, Math.hypot(b.pos.x - P.x, b.pos.z - P.z) / 2 + 12);
+    } else G.arena = null;
   }
   // 적
   for (let i = G.enemies.length - 1; i >= 0; i--) {
