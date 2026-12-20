@@ -37,6 +37,29 @@ export function needleTex() {
 }
 
 // 활엽 잎 뭉치: 작은 잎 수십 장, 안쪽은 어둡고 바깥은 밝게. 오른쪽 위 구석은 채워진 색
+// 덤불 전용 잎 뭉치: 크고 밝은 달걀꼴 잎, 색 변화, 잎맥, 잔가지
+export function bushTex() {
+  const [c, g] = cnv(256, 256); seed = 777;
+  // 잔가지
+  g.strokeStyle = 'rgba(70,48,28,0.9)'; g.lineCap = 'round';
+  for (let i = 0; i < 7; i++) { const a = R() * 6.28; g.lineWidth = 2 + R() * 1.5; g.beginPath(); g.moveTo(128, 140); g.quadraticCurveTo(128 + Math.cos(a) * 40, 140 + Math.sin(a) * 40, 128 + Math.cos(a + 0.3) * 90, 140 + Math.sin(a + 0.3) * 80); g.stroke(); }
+  const leaf = (x, y, a, s, h, sat, l) => {
+    g.save(); g.translate(x, y); g.rotate(a);
+    const grd = g.createLinearGradient(-s * 0.5, 0, s * 0.5, 0); grd.addColorStop(0, hsl(h, sat, l - 7)); grd.addColorStop(0.5, hsl(h - 4, sat + 5, l + 6)); grd.addColorStop(1, hsl(h, sat, l - 4));
+    g.fillStyle = grd; g.beginPath(); g.moveTo(0, -s); g.bezierCurveTo(s * 0.75, -s * 0.45, s * 0.6, s * 0.55, 0, s); g.bezierCurveTo(-s * 0.6, s * 0.55, -s * 0.75, -s * 0.45, 0, -s); g.fill();
+    g.strokeStyle = hsl(h - 10, sat - 10, l + 16, 0.55); g.lineWidth = 1; g.beginPath(); g.moveTo(0, -s * 0.85); g.lineTo(0, s * 0.9); g.stroke();
+    g.restore();
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    const n = [45, 55, 50, 30][pass];
+    for (let i = 0; i < n; i++) {
+      const a = R() * Math.PI * 2, r = Math.sqrt(R()) * (104 - pass * 16);
+      leaf(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.92, a + Math.PI / 2 + (R() - 0.5) * 1.2, 11 + R() * 8, 92 + R() * 26, 38 + R() * 22, 24 + pass * 7 + R() * 9);
+    }
+  }
+  return finish(c);
+}
+
 export function leafTex() {
   const [c, g] = cnv(256, 256); seed = 4242;
   g.fillStyle = hsl(100, 32, 16); g.fillRect(224, 0, 32, 32);
