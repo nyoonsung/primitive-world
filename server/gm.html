@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>원시의 경계 · 운영자</title>
+<style>
+:root{--bg:#16130f;--pn:#211c16;--pn2:#2a241c;--ln:#3a3127;--tx:#ece3d4;--mu:#a3967f;--ac:#e0a050;--ac2:#f0c27a;--ok:#7fbf6a;--bad:#e06a50;--r:10px}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 "Pretendard","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--pn2);border:1px solid var(--ln);border-radius:8px;padding:7px 12px;cursor:pointer;transition:background .12s,border-color .12s}
+button:hover{border-color:var(--ac);background:#33291e}
+button.pri{background:var(--ac);color:#22170a;border-color:var(--ac);font-weight:600}button.pri:hover{background:var(--ac2)}
+button.dan{border-color:#6a3328;color:#f3a08c}button.dan:hover{background:#3a1d17;border-color:var(--bad)}
+button:disabled{opacity:.45;cursor:default}
+input,select,textarea{background:#14110d;border:1px solid var(--ln);border-radius:8px;padding:7px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--ac)}
+input[type=number]{width:90px}input[type=checkbox]{accent-color:var(--ac);width:16px;height:16px}
+.hide{display:none!important}
+#login{height:100%;display:grid;place-items:center}
+#app{height:100%;display:flex;flex-direction:column}#app.hide{display:none}
+#login form{background:var(--pn);border:1px solid var(--ln);border-radius:16px;padding:32px;width:min(380px,92vw);display:grid;gap:14px}
+#login h1{margin:0;font-size:20px}#login p{margin:0;color:var(--mu);font-size:13px}
+header{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--ln);background:var(--pn)}
+header h1{font-size:16px;margin:0;font-weight:700;letter-spacing:-.2px}header h1 b{color:var(--ac)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+.chip{background:var(--pn2);border:1px solid var(--ln);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--mu)}.chip b{color:var(--tx);margin-left:4px}
+main{display:grid;grid-template-columns:340px 1fr;flex:1;min-height:0}
+#side{border-right:1px solid var(--ln);display:flex;flex-direction:column;min-height:0}
+#side .top{padding:12px;display:grid;gap:8px;border-bottom:1px solid var(--ln)}
+#side .seg{display:flex;gap:6px}#side .seg button{flex:1;padding:5px}#side .seg button.on{border-color:var(--ac);color:var(--ac2)}
+#list{overflow:auto;flex:1}
+.u{padding:10px 14px;border-bottom:1px solid #2a231b;cursor:pointer}.u:hover{background:#1d1914}.u.on{background:#2a2118;box-shadow:inset 3px 0 var(--ac)}
+.u .n{font-weight:600;display:flex;gap:6px;align-items:center}.u .s{color:var(--mu);font-size:12px;margin-top:2px}
+.tag{font-size:11px;border-radius:5px;padding:1px 6px;font-weight:600}.tag.ban{background:#4a1f18;color:#f3a08c}.tag.on{background:#1f3a1a;color:#a8e094}.tag.win{background:#3a2e14;color:var(--ac2)}
+#more{margin:10px}
+#detail{overflow:auto;padding:22px 28px 60px;min-height:0}
+.empty{color:var(--mu);display:grid;place-items:center;height:100%}
+h2{margin:0 0 4px;font-size:22px}h3{margin:0 0 12px;font-size:15px}
+.sub{color:var(--mu);font-size:13px}
+.card{background:var(--pn);border:1px solid var(--ln);border-radius:var(--r);padding:16px 18px;margin-top:16px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 14px}
+.f{display:grid;gap:4px}.f label{font-size:12px;color:var(--mu)}
+.f input[type=number],.f select{width:100%}
+.inv{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
+.it{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#1a1612;border:1px solid #2c251d;border-radius:8px;padding:5px 6px 5px 10px}
+.it.has{border-color:#5a4426}.it span{font-size:13px}.it small{color:var(--mu);font-size:11px;display:block}.it input{width:74px;padding:4px 6px}
+.checks{display:flex;flex-wrap:wrap;gap:6px}
+.ck{display:flex;align-items:center;gap:6px;background:#1a1612;border:1px solid #2c251d;border-radius:8px;padding:5px 10px;cursor:pointer;user-select:none}
+.ck:has(input:checked){border-color:var(--ac);background:#2a2015}
+.tabs{display:flex;gap:6px;margin-top:22px}.tabs button{border-radius:8px 8px 0 0;border-bottom:none;padding:8px 16px}.tabs button.on{background:var(--pn);border-color:var(--ac);color:var(--ac2)}
+.slotbox{border:1px solid var(--ln);border-radius:0 var(--r) var(--r) var(--r);padding:4px 18px 18px;background:#1b1712}
+textarea{width:100%;min-height:260px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.bar{position:sticky;bottom:-60px;margin-top:16px;padding:12px 0;background:linear-gradient(transparent,var(--bg) 30%);display:flex;gap:8px;align-items:center}
+.dirty{color:var(--ac2);font-size:13px}
+#toast{position:fixed;right:18px;bottom:18px;display:grid;gap:8px;z-index:9}
+#toast div{background:#2a2219;border:1px solid var(--ln);border-left:3px solid var(--ok);padding:10px 14px;border-radius:8px;box-shadow:0 6px 24px #0008;animation:in .2s}
+#toast div.e{border-left-color:var(--bad)}
+@keyframes in{from{transform:translateY(8px);opacity:0}}
+dialog{background:var(--pn);color:var(--tx);border:1px solid var(--ln);border-radius:14px;padding:20px;width:min(900px,94vw)}
+dialog::backdrop{background:#000a}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #2c251d}th{color:var(--mu);font-weight:500}
+.note{color:var(--mu);font-size:12px;margin-top:8px}
+@media(max-width:820px){main{grid-template-columns:1fr}#side{max-height:42vh;border-right:none;border-bottom:1px solid var(--ln)}}
+</style></head><body>
+<section id="login"><form id="lf"><h1>원시의 경계 · 운영자</h1><p>운영자 키를 넣으면 계정·진행도·아이템을 관리할 수 있다.</p>
+<input id="key" type="password" placeholder="운영자 키" autocomplete="current-password" required><button class="pri">들어가기</button><p id="lerr" style="color:var(--bad)"></p></form></section>
+<section id="app" class="hide">
+<header><h1>원시의 경계 <b>GM</b></h1><div class="chips" id="stats"></div><button id="logBtn">작업 기록</button><button id="out">나가기</button></header>
+<main><aside id="side"><div class="top"><input id="q" placeholder="아이디 검색"><div class="seg"><button data-s="act" class="on">최근 활동</button><button data-s="new">신규 가입</button></div></div><div id="list"></div></aside>
+<section id="detail"><div class="empty">왼쪽에서 계정을 고르세요</div></section></main></section>
+<div id="toast"></div>
+<dialog id="logD"><div class="row" style="justify-content:space-between"><h3>운영자 작업 기록</h3><button onclick="logD.close()">닫기</button></div><div id="logT"></div></dialog>
+<script>
+const D = __GM_DATA__;
+const $ = (s, r = document) => r.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let KEY = sessionStorage.getItem('gmkey') || '', sort = 'act', page = 0, cur = null, slot = 1, draft = null, dirty = false;
+const fmt = (t) => t ? new Date(t).toLocaleString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+const ago = (t) => { if (!t) return '기록 없음'; const s = (Date.now() - t) / 1000; return s < 60 ? '방금' : s < 3600 ? Math.floor(s / 60) + '분 전' : s < 86400 ? Math.floor(s / 3600) + '시간 전' : Math.floor(s / 86400) + '일 전'; };
+const qName = (i) => { const q = D.quests[i]; return q ? `${D.acts[q.act] ? D.acts[q.act].split('·')[0].trim() : ''} ${i + 1}. ${q.title}` : (i >= D.quests.length ? '여정 완료' : '—'); };
+function toast(m, e) { const d = document.createElement('div'); d.textContent = m; if (e) d.className = 'e'; $('#toast').append(d); setTimeout(() => d.remove(), 3200); }
+async function api(path, body) {
+  const r = await fetch('/api/gm/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-GM-Key': KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let j = {}; try { j = await r.json(); } catch (e) { }
+  if (r.status === 401) { sessionStorage.removeItem('gmkey'); KEY = ''; show(false); throw new Error(j.error || '인증 실패'); }
+  if (!r.ok || !j.ok) throw new Error(j.error || '서버 응답 ' + r.status);
+  return j;
+}
+function show(on) { $('#login').classList.toggle('hide', on); $('#app').classList.toggle('hide', !on); }
+$('#lf').onsubmit = async (e) => { e.preventDefault(); KEY = $('#key').value.trim(); $('#lerr').textContent = ''; try { await api('check'); sessionStorage.setItem('gmkey', KEY); start(); } catch (er) { $('#lerr').textContent = er.message; } };
+$('#out').onclick = () => { sessionStorage.removeItem('gmkey'); location.reload(); };
+async function start() { show(true); stats(); loadList(true); }
+async function stats() { try { const s = await api('stats'); $('#stats').innerHTML = [['계정', s.users], ['저장', s.saves], ['접속 중', s.sess], ['이번 주 가입', s.week], ['오늘 저장', s.today], ['정지', s.banned]].map(([a, b]) => `<span class="chip">${a}<b>${b}</b></span>`).join(''); } catch (e) { } }
+let qT; $('#q').oninput = () => { clearTimeout(qT); qT = setTimeout(() => loadList(true), 250); };
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { document.querySelectorAll('.seg button').forEach(x => x.classList.toggle('on', x === b)); sort = b.dataset.s; loadList(true); });
+async function loadList(reset) {
+  if (reset) { page = 0; $('#list').innerHTML = ''; }
+  try {
+    const j = await api(`users?q=${encodeURIComponent($('#q').value)}&sort=${sort}&page=${page}`);
+    $('#more')?.remove();
+    for (const u of j.list) {
+      const d = document.createElement('div'); d.className = 'u' + (cur && cur.user.id === u.id ? ' on' : ''); d.dataset.id = u.id;
+      const sl = (u.slots || []).map((s, i) => s ? `${i + 1}번 ${s.day}일차` : null).filter(Boolean).join(' · ') || '저장 없음';
+      d.innerHTML = `<div class="n">${esc(u.name)} ${u.banned ? '<span class="tag ban">정지</span>' : ''}${u.sess ? '<span class="tag on">로그인</span>' : ''}${(u.slots || []).some(s => s && s.won) ? '<span class="tag win">클리어</span>' : ''}</div><div class="s">${sl} · ${ago(u.updated)}</div>`;
+      d.onclick = () => openUser(u.id); $('#list').append(d);
+    }
+    if (!j.list.length && !page) $('#list').innerHTML = '<div class="empty" style="height:120px">계정이 없다</div>';
+    if (j.more) { const b = document.createElement('button'); b.id = 'more'; b.textContent = '더 보기'; b.onclick = () => { page++; loadList(); }; $('#list').append(b); }
+  } catch (e) { toast(e.message, 1); }
+}
+async function openUser(id, keepSlot) {
+  if (dirty && !confirm('저장하지 않은 변경이 있다. 버릴까?')) return;
+  try { cur = await api('user?id=' + id); } catch (e) { return toast(e.message, 1); }
+  document.querySelectorAll('.u').forEach(x => x.classList.toggle('on', +x.dataset.id === id));
+  if (!keepSlot) { slot = [1, 2, 3].find(n => cur.save.slots?.[n]) || 1; }
+  render();
+}
+function setDirty(v) { dirty = v; const el = $('#dirty'); if (el) el.textContent = v ? '● 저장하지 않은 변경' : ''; }
+function render() {
+  const u = cur.user, rec = cur.save.rec || {};
+  draft = cur.save.slots?.[slot] ? JSON.parse(JSON.stringify(cur.save.slots[slot])) : null; setDirty(false);
+  $('#detail').innerHTML = `
+  <h2>${esc(u.name)} ${u.banned ? '<span class="tag ban">정지</span>' : ''}</h2>
+  <div class="sub">#${u.id} · 가입 ${fmt(u.created)} · 마지막 저장 ${fmt(cur.updated)} · 로그인된 기기 ${cur.sessions}개</div>
+  <div class="card"><h3>계정</h3>
+    <div class="row"><input id="nn" value="${esc(u.name)}" style="width:180px"><button id="ren">아이디 변경</button>
+    <span style="width:16px"></span><input id="pw" type="text" placeholder="새 비밀번호 (6~72자)" style="width:200px" autocomplete="off"><button id="pwb">비밀번호 재설정</button></div>
+    <div class="row" style="margin-top:10px"><button id="lo">모든 기기 로그아웃</button><button id="ban" class="${u.banned ? '' : 'dan'}">${u.banned ? '정지 해제' : '이용 정지'}</button><span style="flex:1"></span><button id="del" class="dan">계정 삭제</button></div>
+    <div class="note">비밀번호는 암호화(PBKDF2)되어 저장돼 원래 비밀번호는 누구도 볼 수 없다. 잊었다면 새 비밀번호로 재설정해 알려 주면 된다. 재설정·정지하면 모든 기기에서 로그아웃된다.</div></div>
+  <div class="card"><h3>기록</h3><div class="grid">
+    <div class="f"><label>최고 생존 일수</label><input type="number" id="rb" min="0" value="${rec.bestDay ?? 0}"></div>
+    <div class="f"><label>클리어 횟수</label><input type="number" id="rw" min="0" value="${rec.wins ?? 0}"></div>
+    <div class="f"><label>최단 클리어 (일)</label><input type="number" id="rf" min="0" value="${rec.fastest ?? ''}" placeholder="없음"></div>
+    <div class="f"><label>&nbsp;</label><button id="recS">기록 저장</button></div></div></div>
+  <div class="tabs">${[1, 2, 3].map(n => `<button data-n="${n}" class="${n === slot ? 'on' : ''}">슬롯 ${n}${cur.save.slots?.[n] ? ` · ${cur.save.slots[n].day}일차` : ' · 비어 있음'}</button>`).join('')}</div>
+  <div class="slotbox" id="sb"></div>`;
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { if (dirty && !confirm('저장하지 않은 변경이 있다. 버릴까?')) return; slot = +b.dataset.n; render(); });
+  $('#ren').onclick = () => act('rename', { name: $('#nn').value.trim() }, '아이디를 바꿨다');
+  $('#pwb').onclick = () => { const p = $('#pw').value; if (p.length < 6) return toast('비밀번호는 6자 이상', 1); act('password', { password: p }, '비밀번호를 재설정했다 — 새 비밀번호를 본인에게 알려 주세요'); };
+  $('#lo').onclick = () => act('logout', {}, '모든 기기에서 로그아웃시켰다');
+  $('#ban').onclick = () => { const on = !u.banned; const reason = on ? prompt('정지 사유 (기록용)', '') : ''; if (on && reason === null) return; act('ban', { banned: on, reason }, on ? '이용을 정지했다' : '정지를 풀었다'); };
+  $('#del').onclick = () => { const c = prompt(`정말 삭제하려면 아이디 "${u.name}"를 그대로 입력하세요. 저장 데이터도 모두 지워지고 되돌릴 수 없다.`); if (c == null) return; act('delete', { confirm: c }, '계정을 삭제했다', true); };
+  $('#recS').onclick = async () => { const r = { bestDay: +$('#rb').value || 0, wins: +$('#rw').value || 0 }; if ($('#rf').value) r.fastest = +$('#rf').value; try { await api('save', { id: u.id, slot: 'rec', data: r }); toast('기록을 저장했다'); openUser(u.id, true); } catch (e) { toast(e.message, 1); } };
+  renderSlot();
+}
+async function act(path, body, msg, gone) { try { await api(path, { id: cur.user.id, ...body }); toast(msg); stats(); if (gone) { cur = null; $('#detail').innerHTML = '<div class="empty">계정을 삭제했다</div>'; loadList(true); } else { await openUser(cur.user.id, true); loadList(true); } } catch (e) { toast(e.message, 1); } }
+function renderSlot() {
+  const sb = $('#sb'), s = draft;
+  if (!s) { sb.innerHTML = `<div class="empty" style="height:160px">이 슬롯은 비어 있다. 플레이어가 게임에서 새로 시작하면 생긴다.</div>`; return; }
+  const qOpts = D.quests.map((q, i) => `<option value="${i}" ${s.quest === i ? 'selected' : ''}>${esc(qName(i))}</option>`).join('') + `<option value="${D.quests.length}" ${s.quest >= D.quests.length ? 'selected' : ''}>여정 완료</option>`;
+  const inv = s.inv || {}, keys = [...new Set([...Object.keys(D.items), ...Object.keys(inv)])];
+  const ck = (obj, map, grp) => Object.entries(map).map(([k, n]) => `<label class="ck"><input type="checkbox" data-g="${grp}" data-k="${k}" ${obj && obj[k] ? 'checked' : ''}>${esc(n)}</label>`).join('');
+  const pets = (s.pets || []).map((p, i) => `<div class="it has" style="grid-column:span 2"><span>${esc(D.pets[p.kind] || p.kind)} <small>${esc(p.name || '')}</small></span><span class="row"><label class="sub">레벨</label><input type="number" min="1" max="6" data-pet="${i}" data-pk="lv" value="${p.lv ?? 1}"><label class="sub">기력</label><input type="number" min="0" max="100" data-pet="${i}" data-pk="energy" value="${p.energy ?? 100}"><button class="dan" data-petdel="${i}">내보내기</button></span></div>`).join('') || '<div class="sub">정령 동료가 없다</div>';
+  sb.innerHTML = `
+  <div class="card" style="margin-top:14px"><h3>진행</h3><div class="sub" style="margin:-6px 0 12px">마지막 저장 ${fmt(s.savedAt)} · 캐릭터 ${esc(s.char || '—')}</div><div class="grid">
+    <div class="f"><label>일차</label><input type="number" min="1" data-p="day" value="${s.day ?? 1}"></div>
+    <div class="f" style="grid-column:span 2"><label>퀘스트 단계</label><select data-p="quest" data-num>${qOpts}</select></div>
+    <div class="f"><label>체력</label><input type="number" min="1" data-p="hp" value="${Math.round(s.hp ?? 100)}"></div>
+    <div class="f"><label>허기</label><input type="number" min="0" max="100" data-p="hunger" value="${Math.round(s.hunger ?? 100)}"></div>
+    <div class="f"><label>체온</label><input type="number" min="0" max="100" data-p="warm" value="${Math.round(s.warm ?? 100)}"></div>
+    <div class="f"><label>탈출 클리어</label><label class="ck"><input type="checkbox" data-p="won" ${s.won ? 'checked' : ''}>클리어함</label></div>
+  </div><div class="note">퀘스트를 앞 단계로 옮겨도 이미 모은 기록(채집·제작 수)은 그대로라, 조건을 이미 채운 퀘스트는 게임에서 바로 다시 완료될 수 있다.</div></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">아이템</h3><div class="row"><input id="if" placeholder="아이템 찾기" style="width:160px"><label class="ck"><input type="checkbox" id="ih">가진 것만</label></div></div>
+    <div class="inv" id="inv" style="margin-top:12px">${keys.map(k => `<div class="it ${inv[k] > 0 ? 'has' : ''}" data-name="${esc((D.items[k] || k) + ' ' + k)}"><span>${esc(D.items[k] || k)}<small>${esc(k)}</small></span><input type="number" min="0" data-inv="${k}" value="${inv[k] || 0}"></div>`).join('')}</div></div>
+  <div class="card"><h3>도구·무기</h3><div class="checks">${ck(s.tools, D.equip, 'tools')}</div>
+    <h3 style="margin-top:16px">보조손</h3><div class="checks">${ck(s.offs, D.offs, 'offs')}</div>
+    <h3 style="margin-top:16px">방어구</h3><div class="checks">${ck(s.armors, D.armors, 'armors')}</div>
+    <div class="f" style="margin-top:12px;max-width:260px"><label>입고 있는 방어구</label><select data-p="armor"><option value="">없음</option>${Object.entries(D.armors).map(([k, n]) => `<option value="${k}" ${s.armor === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+  <div class="card"><h3>정령 동료</h3><div class="inv">${pets}</div></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">고급 · 슬롯 전체 JSON</h3><button id="jA">JSON 적용</button></div>
+    <div class="note">건물·통계·이벤트 등 모든 값을 직접 고칠 수 있다. 위 입력칸과 같은 데이터다.</div><textarea id="js" spellcheck="false" style="margin-top:10px"></textarea></div>
+  <div class="bar"><button class="pri" id="sv">변경 저장</button><button id="rv">되돌리기</button><span id="dirty" class="dirty"></span><span style="flex:1"></span><button class="dan" id="rs">슬롯 지우기</button></div>
+  <div class="note">저장하면 플레이어가 다음에 서버와 동기화할 때(게임 중이면 자동 저장 시, 최대 15초 안팎) 바로 반영되고, 게임 중이면 자동으로 다시 불러온다. 다른 기기의 옛 저장이 덮어쓰지 못하게 서버가 막는다.</div>`;
+  const syncJ = () => { $('#js').value = JSON.stringify(draft, null, 1); };
+  syncJ();
+  sb.querySelectorAll('[data-p]').forEach(el => el.oninput = el.onchange = () => {
+    const k = el.dataset.p; draft[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' || el.dataset.num != null ? +el.value : (el.value || null); setDirty(true); syncJ();
+  });
+  sb.querySelectorAll('[data-inv]').forEach(el => el.oninput = () => { const k = el.dataset.inv, v = Math.max(0, Math.floor(+el.value || 0)); draft.inv = draft.inv || {}; if (v) draft.inv[k] = v; else draft.inv[k] = 0; el.parentElement.classList.toggle('has', v > 0); setDirty(true); syncJ(); });
+  sb.querySelectorAll('[data-g]').forEach(el => el.onchange = () => {
+    const g = el.dataset.g, k = el.dataset.k; draft[g] = draft[g] || {};
+    if (el.checked) draft[g][k] = true; else delete draft[g][k];
+    if (g === 'tools') { draft.tools.fist = true; draft.hotbar = (draft.hotbar || ['fist']).filter(h => draft.tools[h]); if (el.checked && !draft.hotbar.includes(k) && draft.hotbar.length < 8) draft.hotbar.push(k); }
+    if (g === 'armors' && !el.checked && draft.armor === k) { draft.armor = null; $('[data-p=armor]').value = ''; }
+    setDirty(true); syncJ();
+  });
+  sb.querySelectorAll('[data-pet]').forEach(el => el.oninput = () => { draft.pets[+el.dataset.pet][el.dataset.pk] = +el.value; setDirty(true); syncJ(); });
+  sb.querySelectorAll('[data-petdel]').forEach(el => el.onclick = () => { draft.pets.splice(+el.dataset.petdel, 1); setDirty(true); renderSlot(); setDirty(true); });
+  const filt = () => { const t = $('#if').value.trim().toLowerCase(), h = $('#ih').checked; sb.querySelectorAll('#inv .it').forEach(d => { const v = +d.querySelector('input').value; d.style.display = (!t || d.dataset.name.toLowerCase().includes(t)) && (!h || v > 0) ? '' : 'none'; }); };
+  $('#if').oninput = filt; $('#ih').onchange = filt;
+  $('#jA').onclick = () => { try { const o = JSON.parse($('#js').value); if (!o || typeof o !== 'object') throw 0; draft = o; setDirty(true); renderSlot(); setDirty(true); toast('JSON을 적용했다 (아직 서버엔 저장 전)'); } catch (e) { toast('JSON 형식이 올바르지 않다', 1); } };
+  $('#rv').onclick = () => render();
+  $('#sv').onclick = async () => {
+    if (draft.armor && !(draft.armors || {})[draft.armor]) { draft.armors = draft.armors || {}; draft.armors[draft.armor] = true; }
+    try { await api('save', { id: cur.user.id, slot, data: draft }); toast(`슬롯 ${slot}을 저장했다`); setDirty(false); await openUser(cur.user.id, true); loadList(true); } catch (e) { toast(e.message, 1); }
+  };
+  $('#rs').onclick = async () => { if (!confirm(`슬롯 ${slot}의 진행을 완전히 지울까? 되돌릴 수 없다.`)) return; try { await api('save', { id: cur.user.id, slot, data: null }); toast(`슬롯 ${slot}을 지웠다`); setDirty(false); await openUser(cur.user.id, true); loadList(true); } catch (e) { toast(e.message, 1); } };
+}
+const ACT = { 'save.edit': '진행 수정', 'save.reset': '슬롯 삭제', rename: '아이디 변경', 'password.reset': '비밀번호 재설정', ban: '이용 정지', unban: '정지 해제', logout: '강제 로그아웃', delete: '계정 삭제' };
+$('#logBtn').onclick = async () => { try { const j = await api('log'); $('#logT').innerHTML = j.list.length ? `<table><tr><th>시각</th><th>작업</th><th>대상</th><th>내용</th><th>IP</th></tr>${j.list.map(r => `<tr><td>${fmt(r.ts)}</td><td>${esc(ACT[r.action] || r.action)}</td><td>${esc(r.target)}</td><td>${esc(r.detail)}</td><td class="sub">${esc(r.ip)}</td></tr>`).join('')}</table>` : '<div class="sub">아직 기록이 없다</div>'; $('#logD').showModal(); } catch (e) { toast(e.message, 1); } };
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+if (KEY) api('check').then(start).catch(() => show(false));
+</script></body></html>

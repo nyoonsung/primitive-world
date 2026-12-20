@@ -3,14 +3,14 @@
 const WORKER = 'https://primitive-world.nyoonsung0412.workers.dev';
 const qApi = new URLSearchParams(location.search).get('api');
 export const API = qApi != null ? qApi : /workers\.dev$/.test(location.hostname) ? '' : WORKER;
-const TK = 'primalwild.auth', TOMB = 'primalwild.tomb', REC = 'primalwild.rec';
+const TK = 'primalwild.auth', TOMB = 'primalwild.tomb', REC = 'primalwild.rec', GMACK = 'primalwild.gmack';
 const ls = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { } },
 };
 let auth = null; try { auth = JSON.parse(ls.get(TK) || 'null'); } catch (e) { }
-export const cloud = { name: auth?.name || null, status: auth ? 'idle' : 'off', lastSync: 0, onChange: null };
+export const cloud = { name: auth?.name || null, status: auth ? 'idle' : 'off', lastSync: 0, onChange: null, onGm: null, gmBlock: false };
 let slotKey = (n) => 'slot' + n;
 export function setSlotKey(fn) { slotKey = fn; }
 
@@ -32,17 +32,24 @@ export function markDeleted(n) { const t = tombs(); t[n] = Date.now(); ls.set(TO
 function localBlob() {
   const slots = {}, tomb = tombs();
   for (const n of [1, 2, 3]) slots[n] = parse(ls.get(slotKey(n)));
-  return { v: 1, slots, tomb, rec: parse(ls.get(REC)) || {} };
+  return { v: 1, slots, tomb, rec: parse(ls.get(REC)) || {}, gmAck: parse(ls.get(GMACK)) || {} };
 }
 // 서버 것과 로컬 것을 슬롯별로 합친다 (최신 우선, 지운 기록도 시간으로 비교)
-function merge(remote) {
+function merge(remote, gm = {}) {
   const loc = localBlob();
-  if (!remote) return { blob: loc, changed: false };
-  let changed = false;
+  if (!remote) return { blob: loc, changed: false, gmSlots: [] };
+  let changed = false; const gmSlots = [], ack = loc.gmAck;
+  // 운영자가 고친 슬롯은 시간과 상관없이 서버 것을 받는다
+  for (const n of [1, 2, 3]) if ((gm[n] || 0) > (ack[n] || 0)) {
+    const R = remote.slots?.[n]; if (R) ls.set(slotKey(n), JSON.stringify(R)); else ls.del(slotKey(n));
+    ack[n] = gm[n]; gmSlots.push(n); changed = true;
+  }
+  if (gmSlots.length) { ls.set(GMACK, JSON.stringify(ack)); loc.slots = localBlob().slots; for (const n of gmSlots) loc.tomb[n] = Math.max(loc.tomb[n] || 0, remote.tomb?.[n] || 0); }
   const tomb = { ...(remote.tomb || {}) };
   for (const n of [1, 2, 3]) {
     const L = loc.slots[n], R = remote.slots?.[n];
     const lt = Math.max(L?.savedAt || 0, loc.tomb[n] || 0), rt = Math.max(R?.savedAt || 0, remote.tomb?.[n] || 0);
+    if (gmSlots.includes(n)) { tomb[n] = Math.max(loc.tomb[n] || 0, remote.tomb?.[n] || 0); continue; }
     if (rt > lt) {
       if (R && (R.savedAt || 0) >= (remote.tomb?.[n] || 0)) { ls.set(slotKey(n), JSON.stringify(R)); } else ls.del(slotKey(n));
       changed = true;
@@ -50,12 +57,13 @@ function merge(remote) {
     tomb[n] = Math.max(loc.tomb[n] || 0, remote.tomb?.[n] || 0);
   }
   ls.set(TOMB, JSON.stringify(tomb));
-  // 기록은 좋은 쪽을 남긴다
+  // 기록은 좋은 쪽을 남긴다 (운영자가 기록을 고쳤으면 그대로)
   const a = loc.rec || {}, b = remote.rec || {};
+  if ((gm.rec || 0) > (ack.rec || 0)) { ack.rec = gm.rec; ls.set(GMACK, JSON.stringify(ack)); ls.set(REC, JSON.stringify(b)); return { blob: localBlob(), changed: true, gmSlots }; }
   const rec = { bestDay: Math.max(a.bestDay || 0, b.bestDay || 0), wins: Math.max(a.wins || 0, b.wins || 0) };
   const f = Math.min(a.fastest || 999, b.fastest || 999); if (f < 999) rec.fastest = f;
   if (JSON.stringify(rec) !== JSON.stringify(a)) { ls.set(REC, JSON.stringify(rec)); changed = true; }
-  return { blob: localBlob(), changed };
+  return { blob: localBlob(), changed, gmSlots };
 }
 
 export async function login(name, password, register) {
@@ -70,9 +78,10 @@ export async function sync() {
   cloud.status = 'sync'; emit();
   try {
     const j = await call('GET', '/api/save');
-    const { blob, changed } = merge(j.data);
+    const { blob, changed, gmSlots } = merge(j.data, j.gm || {});
     await call('PUT', '/api/save', blob);
     cloud.status = 'ok'; cloud.lastSync = Date.now(); emit();
+    if (gmSlots.length) try { cloud.onGm?.(gmSlots); } catch (e) { }
     return changed;
   } catch (e) { if (auth) { cloud.status = 'err'; cloud.err = e.message; emit(); } return false; }
 }
@@ -89,8 +98,9 @@ export async function pushNow(keepalive) {
   busy = true; lastPush = Date.now();
   const body = JSON.stringify(localBlob());
   try {
-    await call('PUT', '/api/save', body, keepalive && body.length < 60000);
+    const j = await call('PUT', '/api/save', body, keepalive && body.length < 60000);
     cloud.status = 'ok'; cloud.lastSync = Date.now(); emit();
+    if (j.gmPending && !keepalive) { busy = false; await sync(); return; }
   } catch (e) { if (auth) { cloud.status = 'err'; cloud.err = e.message; emit(); } }
   busy = false; if (again) { again = false; pushSoon(); }
 }

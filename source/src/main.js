@@ -314,7 +314,7 @@ function startGame(charId, save) {
 
 // ---------- 저장
 function writeSave() {
-  if (!player || G.voyage) return false;
+  if (!player || G.voyage || Cloud.cloud.gmBlock) return false;
   const d = {
     v: 3, char: G.charId, clock: G.clock, day: G.day, inv: G.inv, tools: G.tools, hotbar: G.hotbar, offs: G.offs, armors: G.armors, armor: G.armor, kits: G.kits, flags: G.flags, quest: G.quest, stats: G.stats,
     hp: G.hp, hunger: G.hunger, warm: G.warm, spawn: G.spawn, bossDead: G.bossDead, benchEver: G.benchEver, weaponPref: player.item, offhand: player.offItem,
@@ -1672,6 +1672,11 @@ function renderAcct() {
   $('acX').onclick = () => { delete el.dataset.open; renderAcct(); };
 }
 Cloud.cloud.onChange = () => { if (G.state === 'title') renderAcct(); };
+// 운영자가 서버에서 진행 상황을 고쳤을 때: 지금 하는 슬롯이면 덮어쓰지 않게 저장을 막고 다시 불러온다
+Cloud.cloud.onGm = (slots) => {
+  if (G.state === 'title') { buildTitle(); toast('운영자가 저장 데이터를 수정했다', 'good'); return; }
+  if (slots.includes(G.slot)) { Cloud.cloud.gmBlock = true; toast('운영자가 진행 상황을 수정했다 — 잠시 뒤 다시 불러온다', 'big warn'); setTimeout(() => location.reload(), 2500); }
+};
 addEventListener('pagehide', () => { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); } });
 // ---------- 타이틀
