@@ -362,15 +362,27 @@ export class World {
 
   // ---------- 하늘
   buildSky() {
-    this.skyU = { skyTex: { value: this.tex.sky || null }, dayAmt: { value: 0 }, hasTex: { value: this.tex.sky ? 1 : 0 }, time: this.time.u, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, moonDir: { value: new THREE.Vector3() }, night: { value: 0 }, hdri: { value: 0.8 }, golden: { value: 0 }, aurora: { value: 0 } };
+    this.skyU = { cover: { value: 0.5 }, rainbow: { value: 0 }, wet: { value: 0 }, cq: { value: this.q?.low ? 0 : 1 }, skyTex: { value: this.tex.sky || null }, dayAmt: { value: 0 }, hasTex: { value: this.tex.sky ? 1 : 0 }, time: this.time.u, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, moonDir: { value: new THREE.Vector3() }, night: { value: 0 }, hdri: { value: 0.8 }, golden: { value: 0 }, aurora: { value: 0 } };
     const m = new THREE.ShaderMaterial({
       uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
       vertexShader: `varying vec3 vD; void main(){ vD=normalize(position); vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_Position.z=gl_Position.w; }`,
-      fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora; uniform sampler2D skyTex; varying vec3 vD;
+      fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora, cover, rainbow, wet, cq; uniform sampler2D skyTex; varying vec3 vD;
         float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
         float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
         float fb(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ v+=a*ns(p); p*=2.03; a*=0.5; } return v; }
+        float rd(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ float n=1.0-abs(ns(p)*2.0-1.0); v+=a*n*n; p*=2.1; a*=0.5; } return v; }
+        float fb3(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*ns(p); p*=2.07; a*=0.5; } return v; }
+        // 구름 밀도: 층(높이 1~1.7) 안에서, 덮인 정도가 큰 곳일수록 높이 솟는 뭉게구름
+        float cdens(vec3 p, out float top){
+          vec2 xz=p.xz*0.42+vec2(time*0.010,time*0.004);
+          float b=fb3(xz); float th=1.0-cover;
+          float m=smoothstep(th, th+0.28, b);
+          float hf=(p.y-1.0)/0.7; top=0.2+0.8*m;
+          float d=m*smoothstep(0.0,0.12,hf)*smoothstep(top, top-0.35, hf);
+          if(cq>0.5) d-=ns(xz*5.3+vec2(hf*2.0,time*0.02))*0.32*(1.0-m*0.6);
+          return clamp(d*1.6,0.0,1.0);
+        }
         void main(){
           vec3 d=normalize(vD); float h=clamp(d.y,0.0,1.0);
           vec3 c=mix(hor,top,pow(h,0.5));
@@ -399,16 +411,60 @@ export class World {
               c+=ac*curtain*rays*aurora*0.55*smoothstep(0.1,-0.6,d.z);
             }
           }
-          // 구름: 해 쪽 가장자리는 밝게, 노을엔 분홍·주황으로 물든다, 밤엔 달빛 은색
-          if(d.y>0.02){ vec2 cp = d.xz/(d.y+0.12)*1.6 + vec2(time*0.012, time*0.004);
-            float n1=fb(cp); float cl = smoothstep(0.48, 0.78, n1) * smoothstep(0.02, 0.2, d.y);
-            float edge = smoothstep(0.78,0.5,n1);
-            float sl=pow(max(dot(d,sunDir),0.0),4.0);
-            vec3 lit = mix(vec3(1.0), sunCol*1.25+vec3(0.1), golden*0.75) + sunCol*sl*edge*0.8;
-            vec3 shade = mix(hor*0.75, top*0.9+vec3(0.05), 0.4);
-            vec3 ccol = mix(shade, lit, 0.55+0.45*edge);
-            ccol = mix(ccol, vec3(0.16,0.2,0.3)+vec3(0.2,0.22,0.28)*pow(max(dot(d,moonDir),0.0),6.0), night*0.9);
-            c = mix(c, ccol, cl*0.88); }
+          // 무지개: 비가 그친 뒤 해를 등지면 42도(그리고 흐린 51도) 둘레에
+          if(rainbow>0.01 && d.y>-0.02){
+            float ang=acos(clamp(dot(d,-sunDir),-1.0,1.0));
+            float x1=(ang-0.733)/0.032, x2=(ang-0.89)/0.04;
+            vec3 b1=0.5+0.5*cos(6.2832*(clamp(x1*0.5+0.5,0.0,1.0)*0.75+vec3(0.0,0.33,0.67)));
+            vec3 b2=0.5+0.5*cos(6.2832*(clamp(-x2*0.5+0.5,0.0,1.0)*0.75+vec3(0.0,0.33,0.67)));
+            float fade=smoothstep(-0.02,0.12,d.y)*(0.6+0.4*fb(d.xz*3.0));
+            c+=b1*smoothstep(1.3,0.4,abs(x1))*rainbow*0.32*fade + b2*smoothstep(1.3,0.4,abs(x2))*rainbow*0.12*fade;
+            c*=1.0+rainbow*0.08*smoothstep(0.73,0.6,ang);   // 무지개 안쪽이 살짝 밝다
+          }
+          // 바다 건너 먼 산맥 (세 겹: 멀수록 옅고 푸르게, 해 쪽 능선은 노을에 물듦, 가까운 겹엔 눈 덮인 봉우리)
+          if(d.y>-0.01 && d.y<0.1){
+            float az=atan(d.z,d.x);
+            for(int L=2;L>=0;L--){
+              float fl=float(L);
+              float mask=smoothstep(0.32,0.62,ns(vec2(az*1.1+fl*4.7,fl*1.9)));
+              float hm=mask*(0.008+(0.075-fl*0.02)*pow(rd(vec2(az*(3.2+fl*1.5)+fl*9.1,fl*2.3)),1.4));
+              float inm=smoothstep(hm,hm-0.0015,d.y)*step(0.0015,hm);
+              if(inm>0.0){
+                float haze=0.3+fl*0.2;
+                vec3 mc=mix(mix(vec3(0.10,0.13,0.17),top*0.45,0.35), hor, haze);
+                mc+=sunCol*golden*pow(toward,2.0)*0.28*(1.0-fl*0.25);
+                mc=mix(mc, hor*0.55+vec3(0.02,0.03,0.05), night*0.6);
+                c=mix(c,mc,inm);
+              }
+            }
+          }
+          // 구름: 층을 몇 걸음 밟으며 빛을 쌓는다 (해 쪽은 은빛 테두리, 노을엔 붉게, 비 오면 두껍고 어둡게, 밤엔 달빛)
+          if(d.y>0.012){
+            float t0=1.0/d.y, t1=1.7/d.y; t1=min(t1,t0+9.0);
+            int ST = cq>0.5 ? 10 : 6;
+            float dt=(t1-t0)/float(ST); float tt=t0+dt*fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))));
+            float T=1.0; vec3 acc=vec3(0.0);
+            float mu=dot(d,sunDir); float ph=0.55+1.5*pow(max(mu,0.0),6.0)+0.35*pow(max(mu,0.0),60.0);
+            vec3 amb=mix(hor*0.9, top*1.1+vec3(0.06), 0.5);
+            vec3 lightC=mix(vec3(1.0), sunCol*1.3+vec3(0.08), clamp(golden*0.85+0.1,0.0,1.0));
+            for(int i=0;i<12;i++){
+              if(i>=ST) break;
+              vec3 p=d*tt; float top; float de=cdens(p,top);
+              if(de>0.01){
+                float tp; float dl=cdens(p+sunDir*(0.22/max(sunDir.y,0.2)),tp);
+                float sh=exp(-dl*2.6)*(1.0-exp(-de*4.0)*0.5);
+                float hf=clamp((p.y-1.0)/0.7,0.0,1.0);
+                vec3 col=amb*(0.55+0.45*hf)*(1.0-wet*0.35) + lightC*sh*ph*(1.0-night)*(1.0-wet*0.55);
+                col=mix(col, vec3(0.12,0.15,0.22)+vec3(0.5,0.55,0.65)*pow(max(dot(d,moonDir),0.0),5.0)*0.35+vec3(0.08)*hf, night*0.9);
+                float a=1.0-exp(-de*dt*1.7);
+                acc+=T*a*col; T*=1.0-a;
+                if(T<0.04) break;
+              }
+              tt+=dt;
+            }
+            float fd=smoothstep(0.02,0.14,d.y);
+            c=mix(c, c*T+acc, fd);
+          }
           if(d.y<0.0) c=mix(hor*0.85, c, smoothstep(-0.2,0.0,d.y));
           float s=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.9988,0.9995,s)*4.0+pow(s,10.0)*(0.3+golden*0.5)+pow(s,200.0)*0.8);
           float m=max(dot(d,moonDir),0.0); c+=vec3(0.85,0.9,1.0)*(smoothstep(0.9993,0.9996,m)*1.3+pow(m,60.0)*0.15+pow(m,8.0)*0.05)*night;

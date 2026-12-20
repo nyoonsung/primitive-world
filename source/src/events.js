@@ -202,6 +202,7 @@ const prog = (c) => Math.min(c.need, STAT[c.id](G.stats) - c.base);
 
 // ---------- 공개 API
 export const Ev = {
+  _S: () => S, _O: () => O,
   init(g, api) { G = g; A = api; makePrecip(); G.growMul = 1; },
   reset() {
     this.clear();
@@ -263,6 +264,16 @@ export const Ev = {
   // 하늘 계산 뒤: 날씨에 맞게 안개·빛을 조정
   postSky() {
     const k = O.wk = (O.wk ?? 0) + (({ rain: 1, snow: 0.8, fog: 1 }[S.weather] || 0) - (O.wk ?? 0)) * 0.02, f = A.scene.fog, w = A.world;
+    // 하늘: 날씨에 따라 구름이 덮이고, 비가 그친 뒤 낮이면 한동안 무지개
+    if (w.skyU?.cover) {
+      const su = w.skyU;
+      su.cover.value += ((S.weather === 'rain' ? 0.9 : S.weather === 'snow' ? 0.8 : S.weather === 'fog' ? 0.62 : 0.42 + 0.12 * Math.sin(G.day * 1.7)) - su.cover.value) * 0.01;
+      su.wet.value = k;
+      if (S.weather === 'rain') O.rainT = 1; else if (O.rainT > 0) O.rainT = Math.max(0, O.rainT - 1 / 6000);
+      const sy = su.sunDir.value.y;
+      const rbT = (O.rainT > 0 && S.weather !== 'rain' && sy > 0.04 && sy < 0.5 && G.night < 0.3) ? Math.min(1, O.rainT * 1.6) : 0;
+      su.rainbow.value += (rbT - su.rainbow.value) * 0.02;
+    }
     if (k < 0.01) return;
     const fogK = S.weather === 'fog' ? 0.35 : S.weather === 'snow' ? 0.5 : 0.6;
     f.near *= 1 - k * (1 - fogK) * 0.9; f.far *= 1 - k * (1 - fogK);
