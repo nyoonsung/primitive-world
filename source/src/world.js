@@ -348,6 +348,7 @@ function oreVeins(mat) {
   };
 }
 
+const WAVES_JS = [[0.96, 0.28, 31, 0.30], [0.55, -0.83, 18, 0.17], [-0.37, 0.93, 11, 0.09], [0.83, 0.55, 6.5, 0.05], [-0.89, -0.45, 3.9, 0.025]].map(([x, z, L, A]) => { const l = Math.hypot(x, z); return [x / l, z / l, L, A]; });
 export class World {
   constructor(scene, quality, tex) {
     this.scene = scene; this.q = quality; this.tex = tex || {};
@@ -510,38 +511,112 @@ export class World {
   }
 
   buildWater() {
-    const u = { time: this.time.u, sunDir: this.skyU.sunDir, sunCol: this.skyU.sunCol, light: { value: 1 } };
+    // 바다: 카메라를 따라다니는 촘촘한(가운데) 격자 + 게르스트너 파도 5겹 + 물결 노멀맵 2겹 + 하늘 반사(프레넬) + 햇빛 반짝임 + 물마루 거품
+    const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const cx = c.getContext('2d'); const img = cx.createImageData(N, N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = (i / N) * 420 - 210, z = (j / N) * 420 - 210, h = H(x, z), o = (j * N + i) * 4;
+      const f = h < 0.1 && h > -1.1 ? (1 - Math.abs(h + 0.35) / 0.75) : 0;
+      img.data[o] = Math.max(0, Math.min(255, f * 255)); img.data[o + 1] = Math.max(0, Math.min(255, -h / 8 * 255)); img.data[o + 3] = 255;
+    }
+    cx.putImageData(img, 0, 0); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.NoColorSpace;
+    const nrm = new THREE.TextureLoader().load('tex/waternormals.webp', t => { m.uniforms.hasN.value = 1; }); nrm.wrapS = nrm.wrapT = THREE.RepeatWrapping; nrm.colorSpace = THREE.NoColorSpace; nrm.anisotropy = 4;
+    const S = this.skyU;
+    const u = { time: this.time.u, sunDir: S.sunDir, sunCol: S.sunCol, top: S.top, hor: S.hor, golden: S.golden, dayAmt: S.dayAmt, hasTex: S.hasTex, skyTex: S.skyTex, hdri: S.hdri, night: S.night,
+      light: { value: 1 }, shore: { value: tex }, nrm: { value: nrm }, hasN: { value: 0 } };
+    const WAVES = `
+      const int NW = 5;
+      vec4 WV[5];   // dir.xy, wavelength, amplitude
+      void initW(){ WV[0]=vec4(0.96,0.28,31.0,0.30); WV[1]=vec4(0.55,-0.83,18.0,0.17); WV[2]=vec4(-0.37,0.93,11.0,0.09); WV[3]=vec4(0.83,0.55,6.5,0.05); WV[4]=vec4(-0.89,-0.45,3.9,0.025); }
+      float depthAmp(vec2 xz, out float dep, out float sw){
+        vec2 uv=(xz+210.0)/420.0; dep = (uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0) ? 1.0 : texture2D(shore, uv).g;
+        sw=smoothstep(40.0,15.0,length(xz-vec2(-60.0,22.0)));
+        return smoothstep(0.0,0.45,dep)*(1.0-sw);
+      }`;
     const m = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {}]), transparent: true, fog: true, depthWrite: false,
-      vertexShader: `varying vec3 vW; #include <fog_pars_vertex>
-        void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition; #include <fog_vertex> }`.replace(/#include <(\w+)>/g, '\n#include <$1>\n'),
-      fragmentShader: `uniform float time; uniform vec3 sunDir,sunCol; uniform float light; varying vec3 vW; #include <fog_pars_fragment>
-        void main(){ float sw=smoothstep(40.0,15.0,length(vW.xz-vec2(-60.0,22.0)));
-          vec3 sea=vec3(0.12,0.42,0.55), swamp=vec3(0.22,0.3,0.16);
-          vec3 c=mix(sea,swamp,sw);
-          float w=sin(vW.x*0.35+time*1.3)*sin(vW.z*0.3-time*1.1)+sin((vW.x+vW.z)*0.9+time*2.0)*0.4;
-          vec3 n=normalize(vec3(w*0.08,1.0,w*0.06));
-          vec3 v=normalize(cameraPosition-vW); vec3 h=normalize(sunDir+v);
-          float sp=pow(max(dot(n,h),0.0),80.0)*step(0.0,sunDir.y);
-          float fr=pow(1.0-max(dot(v,n),0.0),3.0);
-          c=c*light+sunCol*sp*1.5+vec3(0.6,0.75,0.85)*fr*0.25*light;
-          gl_FragColor=vec4(c, mix(0.82,0.92,fr)); #include <fog_fragment> }`.replace(/#include <(\w+)>/g, '\n#include <$1>\n'),
+      vertexShader: `uniform float time; uniform sampler2D shore; varying vec3 vW; varying vec3 vN; varying float vCrest, vDep, vSw;
+        ${WAVES}
+        #include <fog_pars_vertex>
+        void main(){ initW();
+          vec4 w0=modelMatrix*vec4(position,1.0); vec2 p=w0.xz;
+          float dep, sw; float am=depthAmp(p,dep,sw)*smoothstep(170.0,70.0,length(p-cameraPosition.xz));
+          vec3 d=vec3(0.0); vec3 n=vec3(0.0,1.0,0.0); float cr=0.0;
+          for(int i=0;i<NW;i++){
+            vec2 D=normalize(WV[i].xy); float k=6.2832/WV[i].z, A=WV[i].w*am, c=sqrt(9.8/k), Q=0.75/(k*WV[i].w*5.0+1e-4);
+            float f=k*(dot(D,p)-c*time*0.85), C=cos(f), Sn=sin(f);
+            d.xz+=Q*A*D*C; d.y+=A*Sn;
+            n.xz-=D*k*A*C; n.y-=Q*k*A*Sn; cr+=Sn*WV[i].w;
+          }
+          vec4 w=vec4(w0.xyz+d,1.0); vW=w.xyz; vN=normalize(n); vCrest=cr/0.4*am; vDep=dep; vSw=sw;
+          vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform float time, light, golden, dayAmt, hasTex, hdri, night, hasN; uniform vec3 sunDir, sunCol, top, hor; uniform sampler2D shore, nrm, skyTex;
+        varying vec3 vW; varying vec3 vN; varying float vCrest, vDep, vSw;
+        #include <fog_pars_fragment>
+        vec3 sky(vec3 d){ float h=clamp(d.y,0.0,1.0); vec3 c=mix(hor,top,pow(h,0.5));
+          vec2 hz=normalize(d.xz+1e-4), sz=normalize(sunDir.xz+1e-4); float toward=max(dot(hz,sz),0.0);
+          c+=sunCol*golden*(pow(toward,3.0)*0.9+0.15)*pow(1.0-h,4.0)*0.85;
+          if(hasTex>0.5 && hdri>0.01){ vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, asin(clamp(max(d.y,0.004),-1.0,1.0))*0.31831+0.5); vec3 hd=pow(texture2D(skyTex,su).rgb,vec3(2.2)); c=mix(c,hd*1.05,dayAmt*hdri); }
+          return c; }
+        void main(){
+          float dist=length(cameraPosition-vW);
+          vec3 n=normalize(vN);
+          if(hasN>0.5){
+            vec2 u1=vW.xz/11.0+vec2(time*0.021,time*0.013), u2=vW.xz/27.0-vec2(time*0.011,time*0.017), u3=vW.xz/3.3+vec2(-time*0.035,time*0.028);
+            vec3 t=(texture2D(nrm,u1).xzy+texture2D(nrm,u2).xzy+texture2D(nrm,u3).xzy*0.6)*2.0-2.6;
+            float s=mix(0.42,0.12,smoothstep(20.0,160.0,dist))*(1.0-vSw*0.7);
+            n=normalize(n+vec3(t.x,0.0,t.z)*s);
+          }
+          vec3 v=normalize(cameraPosition-vW);
+          float NV=max(dot(n,v),0.0); float F=0.02+0.98*pow(1.0-NV,5.0);
+          vec3 r=reflect(-v,n); r.y=abs(r.y);
+          vec3 refl=sky(r)*0.88;
+          // 물빛: 얕은 곳은 옥빛, 깊은 곳은 짙은 남청색, 늪은 탁한 녹색
+          vec3 shallow=vec3(0.09,0.50,0.52), deep=vec3(0.02,0.13,0.21), swamp=vec3(0.16,0.22,0.12);
+          vec3 body=mix(shallow,deep,smoothstep(0.02,0.5,vDep)); body=mix(body,swamp,vSw);
+          // 물마루를 빛이 통과하는 산란광 (해를 등지고 볼 때 파도 끝이 옥빛으로 빛남)
+          float sss=clamp(vCrest,0.0,1.0)*(0.35+0.65*pow(max(dot(-v.xz,normalize(sunDir.xz+1e-4)),0.0),2.0))*(1.0-night);
+          body+=vec3(0.05,0.32,0.28)*sss*0.9;
+          body*=(0.35+0.65*light)*(0.55+0.45*max(sunDir.y,0.0)+night*0.0);
+          vec3 c=mix(body,refl,F);
+          // 햇빛: 날카로운 반짝임 + 넓은 윤슬
+          float sd=max(dot(r,sunDir),0.0); float up=step(0.0,sunDir.y);
+          c+=sunCol*(pow(sd,900.0)*9.0+pow(sd,90.0)*0.35)*up;
+          // 물마루 거품 + 물가 거품
+          float fn=0.7, pat=0.0;
+          if(hasN>0.5){ fn=texture2D(nrm,vW.xz/4.0+vec2(time*0.02,-time*0.012)).r; pat=smoothstep(0.52,0.7,fn)*smoothstep(0.42,0.66,texture2D(nrm,vW.xz/9.5-vec2(time*0.013,time*0.018)).g); }
+          float foam=smoothstep(0.85,1.3,vCrest)*pat*smoothstep(0.1,0.4,vDep)*smoothstep(130.0,30.0,dist);
+          float fo=texture2D(shore,(vW.xz+210.0)/420.0).r;
+          float band=smoothstep(0.35,0.9,sin(fo*9.0-time*1.6)*0.5+0.5)*fo+smoothstep(0.75,1.0,fo)*0.8;
+          foam=clamp(foam*0.8+band*(0.55+0.45*fn),0.0,1.0);
+          c=mix(c,vec3(0.93,0.96,0.98)*(0.3+0.7*light),foam*0.75);
+          float a=mix(0.5,0.97,smoothstep(0.0,0.3,vDep)); a=max(a,F); a=max(a,foam*0.9);
+          gl_FragColor=vec4(c,a);
+          #include <fog_fragment>
+        }`,
     });
     Object.assign(m.uniforms, u);
-    // 물가 거품 마스크 (지형 높이로 한 번 계산)
-    const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const cx = c.getContext('2d'); const img = cx.createImageData(N, N);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / N) * 420 - 210, z = (j / N) * 420 - 210, h = H(x, z), o = (j * N + i) * 4; const f = h < 0.1 && h > -1.1 ? (1 - Math.abs(h + 0.35) / 0.75) : 0; img.data[o] = Math.max(0, Math.min(255, f * 255)); img.data[o + 3] = 255; }
-    cx.putImageData(img, 0, 0); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.NoColorSpace;
-    m.uniforms.shore = { value: tex };
-    m.fragmentShader = m.fragmentShader.replace('uniform float time;', 'uniform float time; uniform sampler2D shore;').replace('gl_FragColor=vec4(c, mix(0.82,0.92,fr));', `float fo = texture2D(shore, (vW.xz + 210.0) / 420.0).r;
-          float band = smoothstep(0.35, 0.9, sin(fo * 9.0 - time * 1.6) * 0.5 + 0.5) * fo + smoothstep(0.75, 1.0, fo) * 0.8;
-          c = mix(c, vec3(0.92, 0.95, 0.97) * light, clamp(band, 0.0, 1.0) * 0.55);
-          gl_FragColor=vec4(c, mix(0.82,0.92,fr) + band * 0.08);`);
     this.waterMat = m;
-    const g = new THREE.PlaneGeometry(1200, 1200, 1, 1); g.rotateX(-Math.PI / 2);
-    this.water = new THREE.Mesh(g, m); this.water.position.y = 0.0; this.water.renderOrder = 2;
+    // 가운데 촘촘, 바깥 성긴 격자 (반경 700m, 중앙 간격 ~0.8m)
+    const SEG = this.q?.low ? 140 : 220, R = 700, pos = [], idx = [];
+    const f = (t) => R * t * (0.12 + 0.88 * t * t);
+    for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) pos.push(f(i / SEG * 2 - 1), 0, f(j / SEG * 2 - 1));
+    for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const a = j * (SEG + 1) + i, b2 = a + 1, c2 = a + SEG + 1, d2 = c2 + 1; idx.push(a, c2, b2, b2, c2, d2); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    this.water = new THREE.Mesh(g, m); this.water.position.y = 0.0; this.water.renderOrder = 2; this.water.frustumCulled = false;
     this.scene.add(this.water);
   }
+  // 게르스트너 파도 높이 (셰이더와 같은 식, 수평 밀림은 무시) — 카누가 파도를 탄다
+  waveH(x, z) {
+    const t = this.time.u.value, h = H(x, z), dep = Math.min(1, Math.max(0, -h / 8));
+    const sw = Math.min(1, Math.max(0, (40 - Math.hypot(x + 60, z - 22)) / 25));
+    const am = (dep <= 0 ? 0 : dep >= 0.45 ? 1 : (dep / 0.45) * (dep / 0.45) * (3 - 2 * dep / 0.45)) * (1 - sw);
+    let y = 0;
+    for (const [dx, dz, L, A] of WAVES_JS) { const k = 6.2832 / L, c = Math.sqrt(9.8 / k); y += A * am * Math.sin(k * (dx * x + dz * z - c * t * 0.85)); }
+    return y;
+  }
+
 
   // ---------- 식생과 자원
   buildVegetation() {
@@ -1053,6 +1128,7 @@ export class World {
     this.sun.position.set(playerPos.x + ld.x * 70, playerPos.y + ld.y * 70, playerPos.z + ld.z * 70);
     this.sun.target.position.set(playerPos.x, playerPos.y, playerPos.z);
     this.waterMat.uniforms.light.value = lerp(1, 0.35, night);
+    this.water.position.set(Math.round(playerPos.x / 8) * 8, 0, Math.round(playerPos.z / 8) * 8);
     const dayAmt = clamp(sunDir.y * 2.5, 0, 1) * (1 - night); this.skyU.dayAmt.value = dayAmt;
     const golden = (1 - smoothstep01(0.08, 0.55, sunDir.y)) * (1 - night); this.skyU.golden.value = golden;
     const zn = zoneAt(playerPos.x, playerPos.z);
