@@ -6,7 +6,7 @@ export function initAudio() {
   if (ctx) { ctx.resume?.(); return; }
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain(); master.gain.value = 0.55; master.connect(ctx.destination);
+    master = ctx.createGain(); master.gain.value = muted ? 0 : 0.55 * volume; master.connect(ctx.destination);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -22,7 +22,9 @@ export function initAudio() {
     w.connect(lp); lp.connect(windGain); windGain.connect(master); w.start();
   } catch (e) { ctx = null; }
 }
-export function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.55; }
+export let volume = 1;
+export function setVolume(v) { volume = v; if (master && !muted) master.gain.value = 0.55 * v; }
+export function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.55 * volume; }
 export function setAmbience(fire, wind) {
   if (!ctx) return;
   const t = ctx.currentTime;

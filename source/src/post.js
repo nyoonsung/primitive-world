@@ -34,7 +34,7 @@ export class Post {
         c += (texture2D(t, vUv + dir * 1.385).rgb + texture2D(t, vUv - dir * 1.385).rgb) * 0.316;
         c += (texture2D(t, vUv + dir * 3.231).rgb + texture2D(t, vUv - dir * 3.231).rgb) * 0.070;
         gl_FragColor = vec4(c, 1.0); }`, { t: { value: null }, dir: { value: new THREE.Vector2() } });
-    this.mComp = mat(`uniform sampler2D tMain, tBloom, tWide, tShaft, tStreak, tVis; uniform vec3 sunCol; uniform float exposure, shaft, bloom, time, flare, streak, ca, golden, night, aspect; uniform vec2 sunUv; varying vec2 vUv;
+    this.mComp = mat(`uniform sampler2D tMain, tBloom, tWide, tShaft, tStreak, tVis; uniform vec3 sunCol; uniform float exposure, shaft, bloom, time, flare, streak, ca, golden, night, aspect, sharp; uniform vec2 px; uniform vec2 sunUv; varying vec2 vUv;
       float disc(vec2 p, float r){ return smoothstep(r, r * 0.55, length(p * vec2(aspect, 1.0))); }
       vec3 RRT(vec3 v){ vec3 a = v*(v+0.0245786)-0.000090537; vec3 b = v*(0.983729*v+0.4329510)+0.238081; return a/b; }
       vec3 aces(vec3 c){ const mat3 I = mat3(vec3(0.59719,0.07600,0.02840),vec3(0.35458,0.90834,0.13383),vec3(0.04823,0.01566,0.83777));
@@ -42,12 +42,17 @@ export class Post {
         c = O * RRT(I * c); return clamp(c, 0.0, 1.0); }
       vec3 srgb(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
       void main(){
-        vec3 c;
+        vec3 c = texture2D(tMain, vUv).rgb;
         vec2 q0 = vUv - 0.5; float e2 = dot(q0, q0);
-        if (ca > 0.0) { vec2 o = q0 * e2 * ca; c = vec3(texture2D(tMain, vUv + o).r, texture2D(tMain, vUv).g, texture2D(tMain, vUv - o).b); }
-        else c = texture2D(tMain, vUv).rgb;
+        // 선명하게(대비 적응 샤프닝): 이웃 4칸과의 차이를 키우되, 이웃의 최소·최대를 넘지 않게 (헤일로 없음)
+        if (sharp > 0.0) {
+          vec3 a = texture2D(tMain, vUv + vec2(px.x, 0.0)).rgb, b = texture2D(tMain, vUv - vec2(px.x, 0.0)).rgb, d = texture2D(tMain, vUv + vec2(0.0, px.y)).rgb, f = texture2D(tMain, vUv - vec2(0.0, px.y)).rgb;
+          vec3 mn = min(c, min(min(a, b), min(d, f))), mx = max(c, max(max(a, b), max(d, f)));
+          c = clamp(c + (c - (a + b + d + f) * 0.25) * sharp * 1.6, mn, mx);
+        }
+        if (ca > 0.0) { vec2 o = q0 * e2 * ca; c += vec3(texture2D(tMain, vUv + o).r - texture2D(tMain, vUv).r, 0.0, texture2D(tMain, vUv - o).b - texture2D(tMain, vUv).b); }
         vec3 wide = texture2D(tWide, vUv).rgb;
-        c += texture2D(tBloom, vUv).rgb * bloom * 0.6 + wide * (bloom + golden * 0.35 + night * 0.15);
+        c += texture2D(tBloom, vUv).rgb * bloom * 0.6 + wide * (bloom * 0.8 + golden * 0.1 + night * 0.05);   // 넓은 번짐은 약하게 (화면이 뿌옇지 않게)
         c += texture2D(tShaft, vUv).rgb * sunCol * shaft;
         c += texture2D(tStreak, vUv).rgb * vec3(0.55, 0.75, 1.15) * streak;
         // 렌즈 플레어: 해가 보이면 해→화면 중심 선을 따라 고스트·무지개 고리·별빛 갈래
@@ -75,7 +80,7 @@ export class Post {
         c = srgb(clamp(c, 0.0, 1.0));
         c += (fract(sin(dot(vUv * 1000.0 + time, vec2(12.9898,78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(c, 1.0); }`,
-      { tMain: { value: null }, tBloom: { value: null }, tWide: { value: null }, tShaft: { value: null }, sunCol: { value: new THREE.Color() }, exposure: { value: 1 }, shaft: { value: 0 }, bloom: { value: 0.25 }, time: { value: 0 }, tStreak: { value: null }, tVis: { value: null }, flare: { value: 0 }, streak: { value: 0 }, ca: { value: 0 }, golden: { value: 0 }, night: { value: 0 }, aspect: { value: 1 }, sunUv: { value: new THREE.Vector2() } });
+      { tMain: { value: null }, tBloom: { value: null }, tWide: { value: null }, tShaft: { value: null }, sunCol: { value: new THREE.Color() }, exposure: { value: 1 }, shaft: { value: 0 }, bloom: { value: 0.25 }, time: { value: 0 }, tStreak: { value: null }, tVis: { value: null }, flare: { value: 0 }, streak: { value: 0 }, ca: { value: 0 }, golden: { value: 0 }, night: { value: 0 }, aspect: { value: 1 }, sunUv: { value: new THREE.Vector2() }, sharp: { value: 0.4 }, px: { value: new THREE.Vector2() } });
     // 해가 나무·산에 가렸는지: 해 주변 밝기를 1x1 로 줄여 본다 (다음 프레임 합성에서 사용)
     this.mVis = mat(`uniform sampler2D t; uniform vec2 sun; varying vec2 vUv;
       void main(){ float v = 0.0; for (int i = 0; i < 5; i++) for (int j = 0; j < 5; j++) { vec2 o = (vec2(float(i), float(j)) - 2.0) * 0.006; vec3 c = texture2D(t, sun + o).rgb; v += smoothstep(0.55, 1.3, dot(c, vec3(0.2126,0.7152,0.0722))); }
@@ -130,7 +135,7 @@ export class Post {
     }
     const u = this.mComp.uniforms;
     u.tMain.value = this.main.texture; u.tBloom.value = this.qA.texture; u.tWide.value = this.eA.texture; u.tShaft.value = this.sA.texture; u.tStreak.value = this.kA.texture;
-    u.flare.value = flare; u.streak.value = stk > 0.01 ? stk : 0; u.ca.value = this.lite ? 0 : (o.ca ?? 0.012); u.golden.value = o.golden || 0; u.night.value = o.night || 0; u.aspect.value = w / h; u.sunUv.value.copy(sun);
+    u.flare.value = flare; u.sharp.value = o.sharp ?? 0.4; u.px.value.set(1 / w, 1 / h); u.streak.value = stk > 0.01 ? stk : 0; u.ca.value = this.lite ? 0 : (o.ca ?? 0.012); u.golden.value = o.golden || 0; u.night.value = o.night || 0; u.aspect.value = w / h; u.sunUv.value.copy(sun);
     u.tVis.value = this.vis.texture;
     u.sunCol.value.copy(o.sunCol); u.exposure.value = o.exposure; u.shaft.value = shaft; u.bloom.value = o.bloom; u.time.value = (o.time % 100);
     this.pass(this.mComp, null);

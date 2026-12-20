@@ -1069,7 +1069,7 @@ export class World {
   // ---------- 풀
   // 풀밭: 카메라 주변 칸(12m)만 그때그때 만들어 촘촘하게 깐다. 멀리는 안 그리므로 섬 전체를 까는 것보다 가볍다
   buildGrass() {
-    const CH = 12, R = this.q.low ? 26 : 52;
+    const CH = 12; let R = this.q.low ? 26 : 52;
     const atlas = groundAtlas();
     // 풀·꽃 포기: 텍스처를 붙인 판 3장을 엇갈려 세움 (한 포기에 풀잎 수십 가닥이 담김)
     const clump = (w, h, cellW) => {
@@ -1146,6 +1146,7 @@ export class World {
     };
     const sph = new THREE.Sphere();
     this.grassField = {
+      setR(r) { R = r; im.visible = r > 0; },
       invalidate(x, z) { if (x === undefined) chunks.clear(); else chunks.delete(Math.floor(x / CH) + ':' + Math.floor(z / CH)); },
       update(cam) {
         if (!R || !im.visible) return;

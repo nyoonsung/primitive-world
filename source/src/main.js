@@ -9,7 +9,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, ZONE_COLD, ISLAND_R, VOLC, PEAK } from './util.js';
-import { initAudio, sfx, setAmbience, setMuted, muted } from './audio.js';
+import { initAudio, sfx, setAmbience, setMuted, muted, setVolume, volume } from './audio.js';
+import { ViewModel } from './viewmodel.js';
 import { FX } from './fx.js';
 import { World, FOCUS } from './world.js';
 import { setAnims } from './actors.js';
@@ -49,6 +50,7 @@ renderer.shadowMap.enabled = quality.shadows; renderer.shadowMap.type = THREE.PC
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 700);
+scene.add(camera); const vm = new ViewModel(camera);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 // ---------- 게임 상태
@@ -264,19 +266,32 @@ function setupPost() {
   composer.addPass(gradePass);
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
 }
+// ---------- 설정 (기기에 저장)
+const SET = Object.assign({ res: 'auto', sharp: true, post: 'auto', shadows: true, grass: -1, fov: 62, sens: 1, vol: 1 }, (() => { try { return JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { return {}; } })());
+function saveSet() { try { localStorage.setItem('primalwild.settings', JSON.stringify(SET)); } catch (e) { } }
+function applySettings() {
+  setVolume(SET.vol);
+  if (SET.res !== 'auto') { DR.scale = SET.res; renderer.setPixelRatio(Math.max(0.5, prCap() * SET.res)); } else { DR.scale = 1; renderer.setPixelRatio(prCap()); }
+  if (SET.post === 'on') quality.noPost = false;
+  const sh = SET.shadows && quality.shadows;
+  if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; if (world) { world.sun.castShadow = sh; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(mt => mt.needsUpdate = true); }); } renderer.shadowMap.needsUpdate = true; }
+  if (world && world.grassField) world.grassField.setR(SET.grass < 0 ? (quality.low ? 26 : 52) : [0, 26, 52][SET.grass]);
+}
+G.SET = SET; G.applySettings = applySettings;
 // 동적 해상도: 프레임이 밀리면 렌더 해상도를 낮추고, 여유가 생기면 되돌린다 (대형 게임의 Dynamic Resolution)
 const DR = { ema: 1 / 60, scale: 1, t: 0, last: performance.now() };
-function prCap() { return Math.min(devicePixelRatio, quality.low ? 1 : 1.5); }
+function prCap() { return Math.min(devicePixelRatio, SET.res === 1 ? 2 : quality.low ? (quality.mid ? 1.25 : 1) : 1.5); }
 function dynRes() {
-  if (navigator.webdriver) return; // 자동 테스트(소프트웨어 렌더링)에서는 끔
+  if (navigator.webdriver || SET.res !== 'auto') return; // 자동 테스트·해상도 고정이면 끔
   const now = performance.now(), ft = Math.min(0.2, (now - DR.last) / 1000); DR.last = now;
   DR.ema += (ft - DR.ema) * 0.08; DR.t += ft;
   if (DR.t < 0.5) return; DR.t = 0;
-  let s = DR.scale;
-  if (DR.ema > 1 / 45) s = Math.max(0.5, s - 0.1); else if (DR.ema < 1 / 57) s = Math.min(1, s + 0.05);
+  let s = DR.scale; const lo = coarse ? 0.6 : 0.7;
+  DR.bad = DR.ema > 1 / 40 ? (DR.bad || 0) + 1 : 0;           // 25fps 아래가 1초 넘게 이어질 때만 낮춘다
+  if (DR.bad >= 2) { s = Math.max(lo, s - 0.1); DR.bad = 0; } else if (DR.ema < 1 / 52) s = Math.min(1, s + 0.1);
   if (s !== DR.scale) { DR.scale = s; const pr = Math.max(0.5, prCap() * s); renderer.setPixelRatio(pr); }
-  DR.slow = (s <= 0.6 && DR.ema > 1 / 40) ? (DR.slow || 0) + 1 : 0;
-  if (DR.slow >= 3 && !quality.noPost) { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
+  DR.slow = (s <= lo + 0.01 && DR.ema > 1 / 35) ? (DR.slow || 0) + 1 : 0;
+  if (DR.slow >= 4 && !quality.noPost && SET.post === 'auto') { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
 }
 // 동물: 안개 너머는 숨기고, 가까운 것만 그림자
 function cullActors() {
@@ -303,7 +318,7 @@ function renderFrame() {
   dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
-  const usePost = (!quality.low || quality.mid) && !quality.noPost && world;
+  const usePost = world && (SET.post === 'on' || (SET.post === 'auto' && (!quality.low || quality.mid) && !quality.noPost));
   if (usePost && !post) { try { post = new Post(renderer, quality.low); } catch (e) { quality.noPost = true; } }
   if (post && usePost) {
     if (renderer.toneMapping !== THREE.NoToneMapping) renderer.toneMapping = THREE.NoToneMapping;
@@ -313,7 +328,7 @@ function renderFrame() {
       sunWorld: moonUp ? world.skyU.moonDir.value : world.skyU.sunDir.value,
       sunCol: moonUp ? new THREE.Color(0.35, 0.45, 0.7) : world.sun.color,
       exposure: renderer.toneMappingExposure, shaft: moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: 0.22 + night * 0.12, time: performance.now() / 1000,
-      flare: moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: 0.16 + night * 0.28, golden, night, ca: 0.012,
+      flare: moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: 0.16 + night * 0.28, golden, night, ca: 0.012, sharp: SET.sharp ? 0.35 + (1 - DR.scale) * 0.9 : 0,
     });
   } else {
     if (renderer.toneMapping !== THREE.ACESFilmicToneMapping) renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -340,7 +355,7 @@ function resetRun() {
   G.beacon = null; G.canoe = false; G.finale = false; G.won = false; G.sailed = false; G.boss = null; G.alpha = null;
 }
 function startGame(charId, save) {
-  goFull(); setTimeout(() => setFP(fpMode, true), 0);
+  goFull(); setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
   setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
@@ -1447,17 +1462,47 @@ function openPause() {
   if (G.modal || G.state !== 'play') return;
   G.modal = 'pause'; if (document.pointerLockElement) document.exitPointerLock();
   $('sheet').innerHTML = `<h2 class="disp">잠시 쉬는 중</h2><p class="sub">${G.day}일째 · ${QUESTS[G.quest].title}</p>
-    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pJour">일지 (J)</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pFP">${fpMode ? '3인칭으로' : '1인칭으로'}</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pLow">${quality.low ? '고화질로' : '저사양 모드'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
+    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pJour">일지 (J)</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pSet">설정</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
   $('modal').classList.remove('hide');
   $('pRes').onclick = closeModal;
   $('pSave').onclick = () => { $('pMsg').textContent = writeSave() ? '저장했다. 타이틀에서 이어할 수 있다.' : '이 브라우저에서는 저장할 수 없다.'; };
   $('pHelp').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${coarse ? HELP_TOUCH : HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('closeM').onclick = closeModal; };
   $('pMute').onclick = () => { setMuted(!muted); $('pMute').textContent = muted ? '소리 켜기' : '소리 끄기'; };
   $('pJour').onclick = () => { closeModal(); Ev.openJournal(); };
-  $('pFP').onclick = () => { setFP(!fpMode, true); $('pFP').textContent = fpMode ? '3인칭으로' : '1인칭으로'; };
-  $('pLow').onclick = () => { quality.low = !quality.low; try { localStorage.setItem('primalwild.low', quality.low ? '1' : '0'); } catch (e) { } applyQuality(); $('pLow').textContent = quality.low ? '고화질로' : '저사양 모드'; };
+  $('pSet').onclick = openSettings;
+
   $('pTitle').onclick = () => { writeSave(); closeModal(); toTitle(); };
 }
+function openSettings() {
+  G.modal = 'settings'; $('modal').classList.remove('hide');
+  const seg = (k, opts) => `<div class="seg" data-k="${k}">${opts.map(([v, l]) => `<button class="btn ${String(SET[k]) === String(v) ? 'pri' : ''}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const rng = (k, a, b, st, fmt) => `<div class="rng"><input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${SET[k]}"><b data-o="${k}">${fmt(SET[k])}</b></div>`;
+  const F = { fov: v => Math.round(v) + '°', sens: v => (+v).toFixed(1) + '×', vol: v => Math.round(v * 100) + '%' };
+  $('sheet').innerHTML = `<h2 class="disp">설정</h2>
+    <div class="setg">
+      <label>시점</label><div class="seg" data-k="fp"><button class="btn ${fpMode ? '' : 'pri'}" data-v="0">3인칭</button><button class="btn ${fpMode ? 'pri' : ''}" data-v="1">1인칭</button></div>
+      <label>해상도</label>${seg('res', [['auto', '자동'], [1, '100%'], [0.85, '85%'], [0.7, '70%'], [0.5, '50%']])}
+      <label>선명하게</label>${seg('sharp', [[true, '켬'], [false, '끔']])}
+      <label>화면 효과</label>${seg('post', [['auto', '자동'], ['on', '켬'], ['off', '끔']])}
+      <label>그림자</label>${seg('shadows', [[true, '켬'], [false, '끔']])}
+      <label>풀</label>${seg('grass', [[-1, '자동'], [0, '끔'], [1, '가까이'], [2, '멀리']])}
+      <label>시야각</label>${rng('fov', 50, 85, 1, F.fov)}
+      <label>${coarse ? '터치' : '마우스'} 감도</label>${rng('sens', 0.4, 2.5, 0.1, F.sens)}
+      <label>소리 크기</label>${rng('vol', 0, 1, 0.05, F.vol)}
+    </div>
+    <p class="sub" style="margin-top:10px">해상도 '자동'은 버벅일 때만 잠깐 낮추고 곧 되돌린다. 화면이 흐리게 느껴지면 100%로, 버벅이면 85·70%나 그림자 끄기를 써 보자.</p>
+    <div class="row"><button class="btn pri" id="closeM">닫기</button></div>`;
+  const parse = (v) => v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
+  $('sheet').querySelectorAll('.seg').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const k = sg.dataset.k, v = parse(b.dataset.v);
+    if (k === 'fp') setFP(!!v, true); else SET[k] = v;
+    sg.querySelectorAll('button').forEach(x => x.classList.toggle('pri', x === b));
+    saveSet(); applySettings();
+  }));
+  $('sheet').querySelectorAll('input[type=range]').forEach(r => r.oninput = () => { const k = r.dataset.k; SET[k] = +r.value; $('sheet').querySelector(`[data-o=${k}]`).textContent = F[k](SET[k]); saveSet(); applySettings(); });
+  $('closeM').onclick = () => { closeModal(); };
+}
+G.openSettings = openSettings;
 function applyQuality() {
   DR.scale = 1; renderer.setPixelRatio(prCap()); 
   world.sun.castShadow = !quality.low;
@@ -1656,7 +1701,7 @@ function setFP(on, quiet) {
 G.setFP = setFP;
 function updateCamera(dt) {
   if (fpMode && player && !(G.dbg && G.dbg.camOv)) return updateCameraFP(dt);
-  const sens = coarse ? 0.0042 : 0.0026;
+  const sens = (coarse ? 0.0042 : 0.0026) * SET.sens;
   camYaw -= mouse.dx * sens; camPitch = clamp(camPitch + mouse.dy * sens, -0.6, 1.2);
   mouse.dx = mouse.dy = 0;
   const P = player.pos;
@@ -1679,12 +1724,12 @@ function updateCamera(dt) {
   if (shakeAmt > 0) { camera.position.x += (Math.random() - 0.5) * shakeAmt * 0.4; camera.position.y += (Math.random() - 0.5) * shakeAmt * 0.4; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
   camLook.copy(head).addScaledVector(right, side).addScaledVector(back, -10);
   camera.lookAt(camLook);
-  camera.fov = lerp(camera.fov, aim > 0.5 ? 48 : 62, dt * 8); camera.updateProjectionMatrix();
+  camera.fov = lerp(camera.fov, aim > 0.5 ? SET.fov - 14 : SET.fov, dt * 8); camera.updateProjectionMatrix();
   const co = G.dbg && G.dbg.camOv; if (co) { camera.position.set(...co.p); camera.lookAt(...co.t); camera.fov = co.fov || 35; camera.updateProjectionMatrix(); }
 }
 
 function updateCameraFP(dt) {
-  const sens = coarse ? 0.0042 : 0.0026;
+  const sens = (coarse ? 0.0042 : 0.0026) * SET.sens;
   camYaw -= mouse.dx * sens; camPitch = clamp(camPitch + mouse.dy * sens, -1.3, 1.3);
   mouse.dx = mouse.dy = 0;
   const P = player.pos, hb = player.bones && player.bones.Head;
@@ -1700,14 +1745,14 @@ function updateCameraFP(dt) {
   _fwd.set(fx0 * Math.cos(camPitch), -Math.sin(camPitch), fz0 * Math.cos(camPitch));
   camera.lookAt(camera.position.x + _fwd.x, camera.position.y + _fwd.y, camera.position.z + _fwd.z);
   const aim = player.aim || (player.charge > 0 ? 1 : 0);
-  camera.fov = lerp(camera.fov, aim > 0.5 ? 50 : 72, dt * 8); camera.updateProjectionMatrix();
+  camera.fov = lerp(camera.fov, aim > 0.5 ? SET.fov - 12 : SET.fov + 10, dt * 8); camera.updateProjectionMatrix();
 }
 // 1인칭일 때 내 머리는 숨긴다 (카메라가 머릿속에 들어가 화면을 가리지 않게)
 function fpHead() {
   const hb = player && player.bones && player.bones.Head;
   const want = fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv) ? 0.001 : 1;
   const xs = fpMode && G.state === 'play' && !G.modal; if (xs !== fpHead.x) { fpHead.x = xs; $('xhair')?.classList.toggle('hide', !xs); }
-  if (hb && hb.scale.x !== want) hb.scale.setScalar(want);
+  if (hb && hb.scale.x !== want) { hb.scale.setScalar(want); for (const n of ['LeftShoulder', 'RightShoulder']) player.bones[n]?.scale.setScalar(want); }
 }
 
 // ---------- 정령 짐승
@@ -1827,6 +1872,7 @@ function buildTitle() {
     if (free < 0) { toast('저장 슬롯이 가득 찼다. 지울 슬롯의 ✕를 눌러라.', 'warn'); return; }
     G.slot = free + 1; startGame(titleChar, null);
   };
+  $('setBtn').onclick = () => openSettings();
   $('helpBtn').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${coarse ? HELP_TOUCH : HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('modal').classList.remove('hide'); $('closeM').onclick = () => { $('modal').classList.add('hide'); G.modal = null; }; };
   // 타이틀 장면: 두 생존자가 모닥불 곁에
   if (!titleDisplay.length) {
@@ -1862,6 +1908,7 @@ function frame(now) {
     G.petHudT = (G.petHudT || 0) - dt; if (G.petHudT <= 0) { G.petHudT = 0.5; renderPets(); }
     player.updateAnim(dt, { sprint: player.sprinting, hasAmmo: !!bestArrow() });
     updateCamera(dt);
+    vm.update(dt, player, fpMode && G.playerAlive() && !(G.dbg && G.dbg.camOv));
     fx.update(dt, innerWidth, innerHeight);
     hudT -= dt; if (hudT <= 0) { hudT = 0.08; updHud(dt); }
     mapT -= dt; if (mapT <= 0) { mapT = 0.25; drawMap(); }
