@@ -119,8 +119,9 @@ addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
+let lastTouchT = 0; addEventListener('touchstart', () => { lastTouchT = performance.now(); }, { passive: true, capture: true });
 canvas.addEventListener('mousedown', (e) => {
-  if (G.state !== 'play') return;
+  if (G.state !== 'play' || performance.now() - lastTouchT < 900) return;   // 손가락 탭이 만든 가짜 마우스 클릭은 무시
   if (!locked && !coarse) { canvas.requestPointerLock?.()?.catch?.(() => { }); }
   if (e.button === 0) { mouse.l = true; pressed.add('Mouse0'); }
   if (e.button === 2) { mouse.r = true; pressed.add('Mouse2'); }
@@ -144,7 +145,7 @@ if (coarse) {
   addEventListener('touchstart', (e) => {
     if (G.state !== 'play') return;
     for (const t of e.changedTouches) {
-      if (t.target.closest('.tb')) continue;
+      if (t.target.closest('.tb,[data-hb],#mapbox,#obj,#bar')) continue;
       if (t.clientX < innerWidth * 0.45 && touch.id === null) { touch.id = t.identifier; touch.ox = t.clientX; touch.oy = t.clientY; joy.style.display = 'block'; joy.style.left = (t.clientX - 60) + 'px'; joy.style.top = (t.clientY - 60) + 'px'; }
       else if (touch.look === null) { touch.look = t.identifier; touch.lx = t.clientX; touch.ly = t.clientY; }
     }
@@ -168,6 +169,40 @@ if (coarse) {
     });
     b.addEventListener('touchend', (e) => { e.preventDefault(); if (a === 'attack') mouse.l = false; if (a === 'block') mouse.r = false; });
   });
+}
+
+// 단축칸·미니맵·퀘스트 창: 터치든 마우스든 눌러서 쓴다
+$('bar').addEventListener('click', (e) => {
+  const s = e.target.closest('[data-hb]'); if (!s || G.state !== 'play' || G.modal) return;
+  const v = s.dataset.hb, i = +v.slice(1);
+  if (v[0] === 'b') { G.buildSlot = i; G.demoMode = false; renderHotbar(); }
+  else if (v[0] === 'w') pressed.add('Digit' + (i + 1));
+  else pressed.add({ r: 'KeyR', x: 'KeyX', g: 'KeyG', q: 'KeyQ', h: 'KeyH' }[v]);
+});
+$('mapbox').addEventListener('click', () => { if (G.state === 'play' && !G.modal) pressed.add('KeyM'); });
+$('obj').addEventListener('click', () => { if (G.state === 'play' && !G.modal) pressed.add('KeyJ'); });
+if (coarse) {
+  document.body.classList.add('touchui');
+  // 모달 오른쪽 위 닫기 (손가락용)
+  const mc = document.createElement('button'); mc.id = 'mClose'; mc.textContent = '✕'; mc.setAttribute('aria-label', '닫기');
+  mc.onclick = () => { if (G.modal === 'pause') { const c = $('pCont') || $('closeM'); if (c) c.click(); else closeModal(); } else { const c = $('closeM'); if (c) c.click(); else closeModal(); } };
+  $('modal').append(mc);
+  // 키보드 안내 글자 지우기: "(Tab)", "(E)", "닫기 (M)", "(C 구르기)" 같은 것
+  const KEYS = '(?:Tab|Esc|Space|Shift|좌클릭|우클릭|[A-Z])';
+  const reP = new RegExp('\\s?\\(' + KEYS + '\\)', 'g'), reC = new RegExp('\\(' + KEYS + ' ([^)]+)\\)', 'g');
+  const fix = (n) => { const t = n.nodeValue; if (!t || t.indexOf('(') < 0) return; const u = t.replace(reC, '($1)').replace(reP, ''); if (u !== t) n.nodeValue = u; };
+  const walk = (root) => { if (root.nodeType === 3) return fix(root); const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) fix(n); };
+  new MutationObserver((ms) => { for (const mu of ms) { if (mu.type === 'characterData') fix(mu.target); else for (const n of mu.addedNodes) walk(n); } }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  walk(document.body);
+  // 핀치 확대·길게 눌러 메뉴 막기 (iOS)
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+// 전체 화면 + 가로 고정 (안드로이드). iOS 사파리는 '홈 화면에 추가'로 전체 화면
+function goFull() {
+  if (!coarse || document.fullscreenElement) return;
+  const el = document.documentElement, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+  try { const p = rq?.call(el, { navigationUI: 'hide' }); p?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => { })).catch(() => { }); } catch (e) { }
 }
 
 // ---------- 초기 구성
@@ -282,6 +317,7 @@ function resetRun() {
   G.beacon = null; G.canoe = false; G.finale = false; G.won = false; G.sailed = false; G.boss = null; G.alpha = null;
 }
 function startGame(charId, save) {
+  goFull();
   resetRun();
   G.charId = charId;
   player = new Player(scene, G.models, charId); G.player = player; player.groundFn = (x, z, y) => builds.groundAt(x, z, y);
@@ -402,6 +438,7 @@ G.hurtPlayer = (dmg, from, knock = 1, src) => {
   if (player.dodgeT >= 0.04 && player.dodgeT < 0.38) { floatAt(player, '회피!', 'res'); return; }
   if (G.invuln > 0) return;
   if (from && builds.lineBlocked(from.x, from.z, player.pos.x, player.pos.z, player.pos.y)) return;
+  if (coarse) try { navigator.vibrate?.(Math.min(80, 20 + dmg)); } catch (e) { }
   let d = dmg;
   if (G.armor) d *= 1 - ARMORS[G.armor].def;
   let blocked = false;
@@ -1223,7 +1260,7 @@ function giveTool(k) {
 }
 function toggleBuild() {
   G.buildMode = !G.buildMode; builds.showGhost(null); G.demoMode = false; showDemolish(null);
-  toast(G.buildMode ? '건축 모드 — 좌클릭 설치 · 우클릭 길게 철거(재료 회수) · R 재료 · B 나가기' : '건축 모드 종료'); document.querySelectorAll('[data-a=block]').forEach(b => b.textContent = G.buildMode ? '철거' : '막기');
+  toast(G.buildMode ? (coarse ? '건축 모드 — 공격 버튼으로 설치 · 아래 칸에서 건축물·재료·철거 선택 · 건축 버튼으로 나가기' : '건축 모드 — 좌클릭 설치 · 우클릭 길게 철거(재료 회수) · R 재료 · B 나가기') : '건축 모드 종료'); document.querySelectorAll('[data-a=block]').forEach(b => b.textContent = G.buildMode ? '철거' : '막기');
   renderHotbar();
 }
 function eat() {
@@ -1353,6 +1390,14 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- 일시정지 / 도움말 / 결과
+const HELP_TOUCH = `<div class="keys">
+  <div><span class="kb">왼쪽 화면 끌기</span>이동 (조이스틱)</div><div><span class="kb">오른쪽 화면 끌기</span>시점 돌리기</div>
+  <div><span class="kb">공격</span>공격 · 길게 눌러 활 당기기</div><div><span class="kb">막기</span>방패 막기 · 활 겨누기</div>
+  <div><span class="kb">E</span>채집 · 장작 · 잠 · 보수</div><div><span class="kb">구르기</span>무적 회피</div>
+  <div><span class="kb">달리기</span>켜고 끄기</div><div><span class="kb">제작</span>제작 · 가방 · 장비</div>
+  <div><span class="kb">건축</span>건축 모드 (공격=설치, 철거 버튼)</div><div><span class="kb">아래 단축칸 탭</span>무기·건축물·재료 선택, 먹기·치료</div>
+  <div><span class="kb">미니맵 탭</span>섬 지도</div><div><span class="kb">퀘스트 창 탭</span>일지</div></div>
+  <p class="sub" style="margin-top:12px">붉은 표시는 큰 공격의 예고다. 구르기로 피하라. 휴대폰은 가로로 두고, 홈 화면에 추가하면 전체 화면으로 즐길 수 있다.</p>`;
 const HELP = `<div class="keys">
   <div><span class="kb">WASD</span>이동</div><div><span class="kb">마우스</span>시점</div>
   <div><span class="kb">Shift</span>달리기</div><div><span class="kb">Space</span>점프</div>
@@ -1371,7 +1416,7 @@ function openPause() {
   $('modal').classList.remove('hide');
   $('pRes').onclick = closeModal;
   $('pSave').onclick = () => { $('pMsg').textContent = writeSave() ? '저장했다. 타이틀에서 이어할 수 있다.' : '이 브라우저에서는 저장할 수 없다.'; };
-  $('pHelp').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('closeM').onclick = closeModal; };
+  $('pHelp').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${coarse ? HELP_TOUCH : HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('closeM').onclick = closeModal; };
   $('pMute').onclick = () => { setMuted(!muted); $('pMute').textContent = muted ? '소리 켜기' : '소리 끄기'; };
   $('pJour').onclick = () => { closeModal(); Ev.openJournal(); };
   $('pLow').onclick = () => { quality.low = !quality.low; try { localStorage.setItem('primalwild.low', quality.low ? '1' : '0'); } catch (e) { } applyQuality(); $('pLow').textContent = quality.low ? '고화질로' : '저사양 모드'; };
@@ -1437,14 +1482,14 @@ function renderHotbar() {
       const cost = slotCost(k), kit = PLACE[k]?.kit;
       const ok = kit ? G.kits[k] > 0 : builds.canAfford(cost);
       const nm = PLACE[k] ? PLACE[k].name : PIECES[k].name;
-      return `<div class="slot ${i === G.buildSlot ? 'on' : ''} ${ok ? '' : 'lock'}" title="${nm}: ${kit ? '설치물' : costText(cost)}"><span class="k">${i < 9 ? i + 1 : i === 9 ? 0 : ''}</span>${ICON[k === 'torch' ? 'torchpost' : k] || ''}${nm}${kit ? `<span class="n">${G.kits[k]}</span>` : ''}</div>`;
-    }).join('') + `<div class="sep"></div><div class="slot on" style="width:70px"><span class="k">R</span>${ICON[G.buildMat]}${MAT_NAME[G.buildMat]}</div><div class="slot ${G.demoMode ? 'on' : ''}" style="width:70px${G.demoMode ? ';border-color:#ff6a50;box-shadow:0 0 12px #ff5a3a88' : ''}"><span class="k">X</span><svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 20l9-9" stroke="#c9a27a" stroke-width="2.6" stroke-linecap="round"/><path d="M11 5l5-2 5 5-2 5-3-3-3 1z" fill="#9aa0a8" stroke="#555" stroke-width="1"/></svg>철거</div>`;
+      return `<div class="slot ${i === G.buildSlot ? 'on' : ''} ${ok ? '' : 'lock'}" data-hb="b${i}" title="${nm}: ${kit ? '설치물' : costText(cost)}"><span class="k">${i < 9 ? i + 1 : i === 9 ? 0 : ''}</span>${ICON[k === 'torch' ? 'torchpost' : k] || ''}${nm}${kit ? `<span class="n">${G.kits[k]}</span>` : ''}</div>`;
+    }).join('') + `<div class="sep"></div><div class="slot on" data-hb="r" style="width:70px"><span class="k">R</span>${ICON[G.buildMat]}${MAT_NAME[G.buildMat]}</div><div class="slot ${G.demoMode ? 'on' : ''}" data-hb="x" style="width:70px${G.demoMode ? ';border-color:#ff6a50;box-shadow:0 0 12px #ff5a3a88' : ''}"><span class="k">X</span><svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 20l9-9" stroke="#c9a27a" stroke-width="2.6" stroke-linecap="round"/><path d="M11 5l5-2 5 5-2 5-3-3-3 1z" fill="#9aa0a8" stroke="#555" stroke-width="1"/></svg>철거</div>`;
     const k = SL[G.buildSlot] || 'wall', cost = slotCost(k);
     $('tip').innerHTML = `<b>${PLACE[k] ? PLACE[k].name : PIECES[k].name}</b><br>${PLACE[k]?.kit ? '보유 ' + (G.kits[k] || 0) : costText(cost)}<br><span class="kb">좌클릭</span>설치<br><span class="kb">우클릭 길게</span>철거<br><span class="kb">X</span>철거 모드<br><span class="kb">R</span>재료<br><span class="kb">B</span>나가기`;
   } else {
-    h = G.hotbar.map((k, i) => { const E = EQUIP[k], W = WEAPONS[E.base]; const ammo = E.base === 'bow' ? (G.inv.arrow + G.inv.bronze_arrow + G.inv.iron_arrow) : E.base === 'sling' ? G.inv.stone : null; return `<div class="slot ${player.item === k ? 'on' : ''}" title="${E.name}"><span class="k">${i + 1}</span>${ICON[k] || ICON[W.icon] || ''}${E.name}${ammo !== null ? `<span class="n">${ammo}</span>` : ''}</div>`; }).join('')
-      + `<div class="sep"></div><div class="slot ${player.offhand !== 'none' ? 'on' : ''}"><span class="k">G</span>${player.offhand === 'none' ? '<span style="opacity:.5">보조손</span>' : (ICON[player.offItem] || ICON[player.offhand]) + (OFFHANDS[player.offItem]?.name || '')}</div>`
-      + `<div class="slot"><span class="k">Q</span>${ICON.cooked}먹기<span class="n">${FOOD_ORDER.reduce((a, k) => a + (G.inv[k] || 0), 0)}</span></div><div class="slot"><span class="k">H</span>${ICON.poultice}치료<span class="n">${Object.keys(MEDS).reduce((a, k) => a + (G.inv[k] || 0), 0)}</span></div>`;
+    h = G.hotbar.map((k, i) => { const E = EQUIP[k], W = WEAPONS[E.base]; const ammo = E.base === 'bow' ? (G.inv.arrow + G.inv.bronze_arrow + G.inv.iron_arrow) : E.base === 'sling' ? G.inv.stone : null; return `<div class="slot ${player.item === k ? 'on' : ''}" data-hb="w${i}" title="${E.name}"><span class="k">${i + 1}</span>${ICON[k] || ICON[W.icon] || ''}${E.name}${ammo !== null ? `<span class="n">${ammo}</span>` : ''}</div>`; }).join('')
+      + `<div class="sep"></div><div class="slot ${player.offhand !== 'none' ? 'on' : ''}" data-hb="g"><span class="k">G</span>${player.offhand === 'none' ? '<span style="opacity:.5">보조손</span>' : (ICON[player.offItem] || ICON[player.offhand]) + (OFFHANDS[player.offItem]?.name || '')}</div>`
+      + `<div class="slot" data-hb="q"><span class="k">Q</span>${ICON.cooked}먹기<span class="n">${FOOD_ORDER.reduce((a, k) => a + (G.inv[k] || 0), 0)}</span></div><div class="slot" data-hb="h"><span class="k">H</span>${ICON.poultice}치료<span class="n">${Object.keys(MEDS).reduce((a, k) => a + (G.inv[k] || 0), 0)}</span></div>`;
     $('tip').innerHTML = `<span class="kb">Tab</span>제작·가방<br><span class="kb">B</span>건축<br><span class="kb">E</span>채집·사용<br><span class="kb">M</span>지도<br><span class="kb">C</span>구르기<br><span class="kb">Esc</span>메뉴`;
   }
   $('bar').innerHTML = h;
@@ -1678,7 +1723,7 @@ Cloud.cloud.onGm = (slots) => {
   if (slots.includes(G.slot)) { Cloud.cloud.gmBlock = true; toast('운영자가 진행 상황을 수정했다 — 잠시 뒤 다시 불러온다', 'big warn'); setTimeout(() => location.reload(), 2500); }
 };
 addEventListener('pagehide', () => { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.state === 'play' && G.respawnT < 0) writeSave(); Cloud.pushNow(true); if (coarse && G.state === 'play' && !G.modal && !G.voyage) openPause(); } });
 // ---------- 타이틀
 let titleChar = 'primal-human';
 let titleDisplay = [];
@@ -1706,7 +1751,7 @@ function buildTitle() {
     if (free < 0) { toast('저장 슬롯이 가득 찼다. 지울 슬롯의 ✕를 눌러라.', 'warn'); return; }
     G.slot = free + 1; startGame(titleChar, null);
   };
-  $('helpBtn').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('modal').classList.remove('hide'); $('closeM').onclick = () => { $('modal').classList.add('hide'); G.modal = null; }; };
+  $('helpBtn').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${coarse ? HELP_TOUCH : HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('modal').classList.remove('hide'); $('closeM').onclick = () => { $('modal').classList.add('hide'); G.modal = null; }; };
   // 타이틀 장면: 두 생존자가 모닥불 곁에
   if (!titleDisplay.length) {
     for (const [id, x, z, yaw] of [['primal-human', -1.6, 1.9, 2.6], ['heroine-caveman', 1.7, 1.6, -2.5]]) {
