@@ -239,7 +239,7 @@ function setupWorld() {
   { const ap = builds.addPiece.bind(builds), rp = builds.removePiece.bind(builds);
     builds.addPiece = (sp, hp) => { const r = ap(sp, hp); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; };
     builds.removePiece = (sp, k) => { const r = rp(sp, k); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; }; }
-  if (quality.low) world.grass.visible = false;
+  // 저사양에서도 풀은 켠다 (반경을 줄여서) — 흙바닥이 휑하지 않게
   if (G.tex.sky) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(G.tex.sky).texture; pm.dispose(); }
   // 후처리(블룸) 패스는 비용 대비 효과가 작아 끔 — 직접 렌더
 }
@@ -292,6 +292,7 @@ function cullActors() {
 let post = null;
 function renderFrame() {
   if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
+  fpHead();
   if (world) { world.bakeSky(renderer); world.cull(camera); cullActors(); }
   // 그림자 지도는 매 프레임 다시 그리지 않는다 (PC 2프레임, 터치 3프레임마다) — 그림자 패스가 나무 수만 그루를 한 번 더 그리기 때문
   if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % (coarse ? 3 : 2) === 0; }
@@ -339,7 +340,7 @@ function resetRun() {
   G.beacon = null; G.canoe = false; G.finale = false; G.won = false; G.sailed = false; G.boss = null; G.alpha = null;
 }
 function startGame(charId, save) {
-  goFull();
+  goFull(); setTimeout(() => setFP(fpMode, true), 0);
   setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
@@ -975,6 +976,7 @@ function step(dt) {
     if (pr('Tab') || pr('KeyI')) openCraft();
     if (pr('KeyG')) cycleOffhand();
     if (pr('KeyM')) openMap();
+    if (pr('KeyV')) setFP(!fpMode);
     if (pr('KeyJ') && !G.modal) Ev.openJournal();
     if (G.buildMode) {
       const SL = buildSlots(), n = SL.length;
@@ -1042,9 +1044,10 @@ function step(dt) {
   else player.onGround = false;
   player.moveAmt = lerp(player.moveAmt, Math.min(1, Math.hypot(player.vel.x, player.vel.z) / C.speed), dt * 10);
   // 방향
-  const faceCam = player.aim > 0.2 || player.atkT >= 0 || player.blocking || G.buildMode || chargeT > 0;
+  const faceCam = fpMode || player.aim > 0.2 || player.atkT >= 0 || player.blocking || G.buildMode || chargeT > 0;
   if (player.dodgeT < 0 && alive) {
-    if (faceCam) player.yaw += angDiff(player.yaw, camYaw) * Math.min(1, dt * 16);
+    if (fpMode) player.yaw = camYaw;
+    else if (faceCam) player.yaw += angDiff(player.yaw, camYaw) * Math.min(1, dt * 16);
     else if (ml > 0.1) player.yaw += angDiff(player.yaw, Math.atan2(player.vel.x, player.vel.z)) * Math.min(1, dt * 12);
   }
 
@@ -1428,7 +1431,7 @@ const HELP_TOUCH = `<div class="keys">
   <div><span class="kb">E</span>채집 · 장작 · 잠 · 보수</div><div><span class="kb">구르기</span>무적 회피</div>
   <div><span class="kb">달리기</span>켜고 끄기</div><div><span class="kb">제작</span>제작 · 가방 · 장비</div>
   <div><span class="kb">건축</span>건축 모드 (공격=설치, 철거 버튼)</div><div><span class="kb">아래 단축칸 탭</span>무기·건축물·재료 선택, 먹기·치료</div>
-  <div><span class="kb">미니맵 탭</span>섬 지도</div><div><span class="kb">퀘스트 창 탭</span>일지</div></div>
+  <div><span class="kb">미니맵 탭</span>섬 지도</div><div><span class="kb">메뉴 → 1인칭</span>시점 전환</div><div><span class="kb">퀘스트 창 탭</span>일지</div></div>
   <p class="sub" style="margin-top:12px">붉은 표시는 큰 공격의 예고다. 구르기로 피하라. 휴대폰은 가로로 두고, 홈 화면에 추가하면 전체 화면으로 즐길 수 있다.</p>`;
 const HELP = `<div class="keys">
   <div><span class="kb">WASD</span>이동</div><div><span class="kb">마우스</span>시점</div>
@@ -1438,25 +1441,26 @@ const HELP = `<div class="keys">
   <div><span class="kb">Tab</span>제작 · 가방 · 장비</div><div><span class="kb">B</span>건축 모드</div>
   <div><span class="kb">1~9</span>단축칸 · 건축물 선택</div><div><span class="kb">R</span>건축 재료 바꾸기</div><div><span class="kb">M</span>섬 지도</div>
   <div><span class="kb">G</span>보조손 (방패·횃불)</div><div><span class="kb">Q</span>먹기</div>
-  <div><span class="kb">H</span>약초 찜질</div><div><span class="kb">Esc</span>일시정지 · 저장</div></div>
+  <div><span class="kb">H</span>약초 찜질</div><div><span class="kb">Esc</span>일시정지 · 저장</div><div><span class="kb">V</span>1인칭 / 3인칭 전환</div></div>
   <p class="sub" style="margin-top:12px">붉은 표시는 큰 공격의 예고다. 구르기로 피하라. 늑대는 불빛과 횃불을 두려워하지만 곰과 검치호는 아니다. 벽은 맹수를 막지만 큰 짐승은 벽을 부순다. 지붕과 네 벽 안의 침대에서는 밤을 건너뛸 수 있다. 광석은 곡괭이 등급이 맞아야 캔다: 구리·주석·석탄은 돌, 철·흑요석은 청동 곡괭이. 화로 → 모루 → 철기로 나아가라. 상자에 둔 물건은 쓰러져도 잃지 않는다.</p>`;
 function openPause() {
   if (G.modal || G.state !== 'play') return;
   G.modal = 'pause'; if (document.pointerLockElement) document.exitPointerLock();
   $('sheet').innerHTML = `<h2 class="disp">잠시 쉬는 중</h2><p class="sub">${G.day}일째 · ${QUESTS[G.quest].title}</p>
-    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pJour">일지 (J)</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pLow">${quality.low ? '고화질로' : '저사양 모드'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
+    <div class="tog"><button class="btn pri" id="pRes">계속하기</button><button class="btn" id="pSave">저장하기</button><button class="btn" id="pJour">일지 (J)</button><button class="btn" id="pHelp">조작법</button><button class="btn" id="pFP">${fpMode ? '3인칭으로' : '1인칭으로'}</button><button class="btn" id="pMute">${muted ? '소리 켜기' : '소리 끄기'}</button><button class="btn" id="pLow">${quality.low ? '고화질로' : '저사양 모드'}</button><button class="btn" id="pTitle">타이틀로</button></div><div id="pMsg" class="sub"></div>`;
   $('modal').classList.remove('hide');
   $('pRes').onclick = closeModal;
   $('pSave').onclick = () => { $('pMsg').textContent = writeSave() ? '저장했다. 타이틀에서 이어할 수 있다.' : '이 브라우저에서는 저장할 수 없다.'; };
   $('pHelp').onclick = () => { G.modal = 'help'; $('sheet').innerHTML = `<h2 class="disp">조작법</h2>${coarse ? HELP_TOUCH : HELP}<div class="row"><button class="btn pri" id="closeM">닫기</button></div>`; $('closeM').onclick = closeModal; };
   $('pMute').onclick = () => { setMuted(!muted); $('pMute').textContent = muted ? '소리 켜기' : '소리 끄기'; };
   $('pJour').onclick = () => { closeModal(); Ev.openJournal(); };
+  $('pFP').onclick = () => { setFP(!fpMode, true); $('pFP').textContent = fpMode ? '3인칭으로' : '1인칭으로'; };
   $('pLow').onclick = () => { quality.low = !quality.low; try { localStorage.setItem('primalwild.low', quality.low ? '1' : '0'); } catch (e) { } applyQuality(); $('pLow').textContent = quality.low ? '고화질로' : '저사양 모드'; };
   $('pTitle').onclick = () => { writeSave(); closeModal(); toTitle(); };
 }
 function applyQuality() {
   DR.scale = 1; renderer.setPixelRatio(prCap()); 
-  world.sun.castShadow = !quality.low; world.grass.visible = !quality.low;
+  world.sun.castShadow = !quality.low;
 }
 function showResults(win) {
   G.state = 'result'; G.modal = 'result';
@@ -1639,7 +1643,19 @@ function updHud(dt) {
 // ---------- 카메라
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 const camRay = new THREE.Raycaster();
+// 1인칭/3인칭 (설정·V 키로 전환, 기기에 기억)
+let fpMode = false; try { fpMode = localStorage.getItem('primalwild.fp') === '1'; } catch (e) { }
+const fpEye = new THREE.Vector3(), _fwd = new THREE.Vector3();
+function setFP(on, quiet) {
+  fpMode = !!on; try { localStorage.setItem('primalwild.fp', fpMode ? '1' : '0'); } catch (e) { }
+  camera.near = fpMode ? 0.06 : 0.1; camera.updateProjectionMatrix();
+  $('xhair')?.classList.toggle('hide', !fpMode);
+  if (fpMode) camPitch = clamp(camPitch - 0.35, -1.3, 1.3); else camPitch = clamp(camPitch, -0.6, 1.2);
+  if (!quiet) toast(fpMode ? '1인칭 시점' : '3인칭 시점');
+}
+G.setFP = setFP;
 function updateCamera(dt) {
+  if (fpMode && player && !(G.dbg && G.dbg.camOv)) return updateCameraFP(dt);
   const sens = coarse ? 0.0042 : 0.0026;
   camYaw -= mouse.dx * sens; camPitch = clamp(camPitch + mouse.dy * sens, -0.6, 1.2);
   mouse.dx = mouse.dy = 0;
@@ -1665,6 +1681,33 @@ function updateCamera(dt) {
   camera.lookAt(camLook);
   camera.fov = lerp(camera.fov, aim > 0.5 ? 48 : 62, dt * 8); camera.updateProjectionMatrix();
   const co = G.dbg && G.dbg.camOv; if (co) { camera.position.set(...co.p); camera.lookAt(...co.t); camera.fov = co.fov || 35; camera.updateProjectionMatrix(); }
+}
+
+function updateCameraFP(dt) {
+  const sens = coarse ? 0.0042 : 0.0026;
+  camYaw -= mouse.dx * sens; camPitch = clamp(camPitch + mouse.dy * sens, -1.3, 1.3);
+  mouse.dx = mouse.dy = 0;
+  const P = player.pos, hb = player.bones && player.bones.Head;
+  // 눈 위치: 머리뼈 높이를 부드럽게 따라가고(걸음 흔들림은 줄여서), 몸통에 묻히지 않게 살짝 앞으로
+  let ey = P.y + 1.62;
+  if (hb) { hb.getWorldPosition(_fwd); ey = _fwd.y + 0.06; }
+  const fx0 = Math.sin(camYaw), fz0 = Math.cos(camYaw);
+  const want = fpEye.set(P.x + fx0 * 0.2, ey, P.z + fz0 * 0.2);
+  if (camPos.distanceTo(want) > 3) camPos.copy(want);
+  camPos.x = want.x; camPos.z = want.z; camPos.y = lerp(camPos.y, want.y, Math.min(1, dt * 14));
+  camera.position.copy(camPos);
+  if (shakeAmt > 0) { camera.position.x += (Math.random() - 0.5) * shakeAmt * 0.25; camera.position.y += (Math.random() - 0.5) * shakeAmt * 0.25; shakeAmt = Math.max(0, shakeAmt - dt * 1.8); }
+  _fwd.set(fx0 * Math.cos(camPitch), -Math.sin(camPitch), fz0 * Math.cos(camPitch));
+  camera.lookAt(camera.position.x + _fwd.x, camera.position.y + _fwd.y, camera.position.z + _fwd.z);
+  const aim = player.aim || (player.charge > 0 ? 1 : 0);
+  camera.fov = lerp(camera.fov, aim > 0.5 ? 50 : 72, dt * 8); camera.updateProjectionMatrix();
+}
+// 1인칭일 때 내 머리는 숨긴다 (카메라가 머릿속에 들어가 화면을 가리지 않게)
+function fpHead() {
+  const hb = player && player.bones && player.bones.Head;
+  const want = fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv) ? 0.001 : 1;
+  const xs = fpMode && G.state === 'play' && !G.modal; if (xs !== fpHead.x) { fpHead.x = xs; $('xhair')?.classList.toggle('hide', !xs); }
+  if (hb && hb.scale.x !== want) hb.scale.setScalar(want);
 }
 
 // ---------- 정령 짐승

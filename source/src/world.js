@@ -526,8 +526,8 @@ export class World {
     const col = new Float32Array(N * 3), w0 = new Float32Array(N * 4), w1 = new Float32Array(N * 2);
     // 지역별 텍스처 비율: [풀, 흙, 바위, 모래, 진흙], 색조, 눈
     const ZW = {
-      meadow: [1, 0.08, 0, 0, 0], forest: [0.6, 0.55, 0.05, 0, 0], hills: [0.45, 0.25, 0.5, 0, 0], swamp: [0.35, 0.1, 0, 0, 0.8],
-      camp: [0.35, 0.9, 0, 0, 0], snow: [0.05, 0.35, 0.75, 0, 0], volcano: [0, 0.1, 0.7, 0.5, 0], beach: [0.05, 0, 0, 1, 0], canyon: [0, 0.15, 1, 0.25, 0],
+      meadow: [1, 0.06, 0, 0, 0], forest: [0.9, 0.3, 0.04, 0, 0], hills: [0.72, 0.16, 0.36, 0, 0], swamp: [0.35, 0.1, 0, 0, 0.8],
+      camp: [0.75, 0.45, 0, 0, 0], snow: [0.05, 0.35, 0.75, 0, 0], volcano: [0, 0.1, 0.7, 0.5, 0], beach: [0.05, 0, 0, 1, 0], canyon: [0, 0.15, 1, 0.25, 0],
     };
     const TINT = { meadow: [0.82, 1.06, 0.62], forest: [0.86, 1.0, 0.74], hills: [0.92, 1.0, 0.85], volcano: [0.42, 0.38, 0.36], canyon: [1.12, 0.86, 0.72], beach: [1.35, 1.2, 0.95], snow: [1, 1, 1.03] };
     const OFF = [[0, 0], [7, 3], [-6, 5], [4, -7], [-3, -6]];
@@ -537,7 +537,7 @@ export class World {
       const w = [0, 0, 0, 0, 0], t = [0, 0, 0];
       for (const [ox, oz] of OFF) { const zn = zoneAt(x + ox, z + oz); const a = ZW[zn] || ZW.meadow, tc = TINT[zn] || [1, 1, 1]; for (let k = 0; k < 5; k++) w[k] += a[k] / 5; for (let k = 0; k < 3; k++) t[k] += tc[k] / 5; }
       const n = fbm(x * 0.06, z * 0.06), n2 = fbm(x * 0.2 + 9, z * 0.2);
-      w[0] *= 0.7 + n * 0.6; w[1] *= 0.7 - n * 0.5 + Math.max(0, n2) * 0.6;
+      w[0] *= 0.8 + n * 0.5; w[1] *= (0.7 - n * 0.5 + Math.max(0, n2) * 0.6) * 0.6;
       const zn = zoneAt(x, z);
       if (h < 0.9 && zn !== 'swamp') { const k = clamp((0.9 - h) / 0.8, 0, 1); for (let j = 0; j < 5; j++) w[j] *= 1 - k; w[3] += k * 1.2; }
       if (zn === 'swamp' && h < 0.7) { const k = clamp((0.7 - h) / 0.8, 0, 1); w[4] += k * 1.5; }
@@ -1069,7 +1069,7 @@ export class World {
   // ---------- 풀
   // 풀밭: 카메라 주변 칸(12m)만 그때그때 만들어 촘촘하게 깐다. 멀리는 안 그리므로 섬 전체를 까는 것보다 가볍다
   buildGrass() {
-    const CH = 12, R = this.q.low ? 0 : 50;
+    const CH = 12, R = this.q.low ? 26 : 52;
     const atlas = groundAtlas();
     // 풀·꽃 포기: 텍스처를 붙인 판 3장을 엇갈려 세움 (한 포기에 풀잎 수십 가닥이 담김)
     const clump = (w, h, cellW) => {
@@ -1119,9 +1119,10 @@ export class World {
     const make = (cx, cz) => {
       let sd = (cx * 73856093 ^ cz * 19349663) >>> 0 || 1; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
       const g = [], gc = [], f = [], fc = [], fcell = [], c = new THREE.Color();
-      for (let i = 0; i < 210; i++) {
+      for (let i = 0; i < (self.q.low ? 130 : 220); i++) {
         const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z);
-        const dens = { meadow: 1, forest: 0.8, swamp: 0.85, hills: 0.45, beach: 0.1, camp: 0.3 }[zn] || 0;
+        const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.15, camp: 0.6 }[zn] || 0.4;
+        if (x * x + z * z < 42) continue;   // 모닥불 둘레 마당만 비워 둔다
         if (r() > dens) continue;
         const h = H(x, z); if (h < 0.5) continue;
         if (self.grassBlock && self.grassBlock(x, z, h)) continue;
@@ -1157,8 +1158,8 @@ export class World {
           if (!ch) { if (built >= budget) continue; ch = make(cx, cz); chunks.set(k, ch); built++; }
           sph.center.set(ch.x, ch.y, ch.z); sph.radius = CH;
           if (!_fr.intersectsSphere(sph)) continue;
-          const far = mx * mx + mz * mz > 30 * 30;
-          const gn = far ? Math.floor(ch.gc.length / 6) : ch.gc.length / 3;
+          const dd2 = mx * mx + mz * mz, all = ch.gc.length / 3;
+          const gn = dd2 < 18 * 18 ? all : dd2 < 32 * 32 ? Math.floor(all / 2) : Math.floor(all / 4);   // 멀수록 성기게 (풀 삼각형 수 억제)
           if (n + gn <= cap) { im.instanceMatrix.array.set(ch.g.subarray(0, gn * 16), n * 16); im.instanceColor.array.set(ch.gc.subarray(0, gn * 3), n * 3); n += gn; }
           const fnn = ch.fcell.length;
           if (fn + fnn <= fcap) { fim.instanceMatrix.array.set(ch.f, fn * 16); fim.instanceColor.array.set(ch.fc, fn * 3); cellAttr.array.set(ch.fcell, fn); fn += fnn; }
