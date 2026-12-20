@@ -153,3 +153,4 @@
 - 게임: node extras real=1 → 덧입히는 머리카락·머리띠·허리띠·치마·전투 칠·피부 보정 생략, 망토/어깨걸이는 갑옷 착용 시에만
 - 보스 끈: origin 기억, 굴에서 38m(또는 플레이어가 32m 밖 & 22m) 넘으면 'return' → 회복하며 복귀, 놓쳐도 home 유지
 - v4.4 얼굴 이식(face2.py): Tripo 얼굴을 정면 광선으로 덮이는 곳만 잘라내고 MakeHuman 얼굴 메시(눈꺼풀·코·입술)+사진 피부(HumanGenWeb의 MH CC0 skins, 톤 맞춤)+안구(각막 제거)+눈썹·속눈썹(alphaHash) 삽입, 테두리만 Tripo 표면에 붙임, 크기 여 0.86/남 1.0(눈두덩 높이 기준). 남자 수염 유지.
+- v4.5: 사용자 요청으로 캐릭터를 원래 모델(primal-human v2, heroine-caveman v1)로 복원. 새 모델 작업물은 /home/claude/rig2 에 보관. 곰왕 복귀 등 다른 수정은 유지.
