@@ -72,6 +72,8 @@ function camFadeFrag(sh, near, far) {
 
 // ---------- 인스턴스 컬링 + LOD (대형 게임식): 화면 밖·안개 너머는 그리지 않고, 먼 나무는 단순한 모델로
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _m4 = new THREE.Matrix4();
+// 인스턴스 버퍼는 앞쪽 count 개만 GPU 로 보낸다 (전체 배열을 매번 올리면 버스가 막힌다)
+function upl(attr, count) { if (attr.clearUpdateRanges) { attr.clearUpdateRanges(); attr.addUpdateRange(0, Math.max(1, count) * attr.itemSize); } attr.needsUpdate = true; }
 class InstCuller {
   constructor(im, opt = {}) {
     this.im = im; this.n = im.count; this.far = opt.far || 1e9; this.lodDist = opt.lodDist || 0; this.lod = opt.lod || null; this.shadowDist = opt.shadowDist || 0;
@@ -115,9 +117,9 @@ class InstCuller {
       if (this.C) (toLod ? LC : AC)?.set(this.C.subarray(i * 3, i * 3 + 3), k * 3);
       if (!toLod) for (const x of this.X) x.a.array.set(x.src.subarray(i * x.s, i * x.s + x.s), k * x.s);
     }
-    this.im.count = n; this.im.instanceMatrix.needsUpdate = true; if (AC) this.im.instanceColor.needsUpdate = true;
-    for (const x of this.X) x.a.needsUpdate = true;
-    if (L) { L.count = ln; L.instanceMatrix.needsUpdate = true; if (LC) L.instanceColor.needsUpdate = true; }
+    this.im.count = n; upl(this.im.instanceMatrix, n); if (AC) upl(this.im.instanceColor, n);
+    for (const x of this.X) upl(x.a, n);
+    if (L) { L.count = ln; upl(L.instanceMatrix, ln); if (LC) upl(L.instanceColor, ln); }
   }
 }
 
@@ -363,10 +365,14 @@ export class World {
   // ---------- 하늘
   buildSky() {
     this.skyU = { cover: { value: 0.5 }, rainbow: { value: 0 }, wet: { value: 0 }, cq: { value: this.q?.low ? 0 : 1 }, skyTex: { value: this.tex.sky || null }, dayAmt: { value: 0 }, hasTex: { value: this.tex.sky ? 1 : 0 }, time: this.time.u, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, moonDir: { value: new THREE.Vector3() }, night: { value: 0 }, hdri: { value: 0.8 }, golden: { value: 0 }, aurora: { value: 0 } };
-    const m = new THREE.ShaderMaterial({
-      uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
-      vertexShader: `varying vec3 vD; void main(){ vD=normalize(position); vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_Position.z=gl_Position.w; }`,
-      fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora, cover, rainbow, wet, cq; uniform sampler2D skyTex; varying vec3 vD;
+    // 하늘은 무겁다(구름 레이마칭·산맥·무지개). 그래서 작은 파노라마 텍스처에 나눠 굽고(매 프레임 1/4 띠씩), 화면에선 그걸 읽기만 한다
+    const half = !!(this.q?.renderer?.extensions?.has('EXT_color_buffer_half_float') || this.q?.renderer?.extensions?.has('EXT_color_buffer_float'));
+    const BW = this.q?.low ? 768 : 1536, BH = this.q?.low ? 224 : 384;
+    this.skyRT = new THREE.WebGLRenderTarget(BW, BH, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, wrapS: THREE.RepeatWrapping });
+    this.skyRT.texture.wrapS = THREE.RepeatWrapping;
+    this.skyBakeMat = new THREE.ShaderMaterial({ uniforms: this.skyU, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+      fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora, cover, rainbow, wet, cq; uniform sampler2D skyTex; varying vec2 vUv;
         float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
         float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
@@ -384,7 +390,7 @@ export class World {
           return clamp(d*1.6,0.0,1.0);
         }
         void main(){
-          vec3 d=normalize(vD); float h=clamp(d.y,0.0,1.0);
+          float e=vUv.y*vUv.y*1.6908-0.12, az=(vUv.x-0.5)*6.2832; vec3 d=vec3(cos(e)*cos(az), sin(e), cos(e)*sin(az)); float h=clamp(d.y,0.0,1.0); float occ=0.0, T=1.0;
           vec3 c=mix(hor,top,pow(h,0.5));
           // 해 쪽 지평선이 달아오르는 노을빛 (해가 낮을수록 강하게)
           vec2 hz=normalize(d.xz+1e-4), sz=normalize(sunDir.xz+1e-4);
@@ -393,11 +399,6 @@ export class World {
           if(hasTex>0.5 && hdri>0.01){ vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, asin(clamp(max(d.y,0.004),-1.0,1.0))*0.31831+0.5); vec3 hd=texture2D(skyTex,su).rgb; hd=pow(hd,vec3(2.2)); c=mix(c, hd*1.05, dayAmt*hdri); }
           // 밤: 별(반짝임), 은하수, 오로라
           if(night>0.01 && d.y>-0.02){
-            vec3 sp=d*160.0; vec3 cell=floor(sp); float r=h3(cell);
-            if(r>0.972){ vec3 o=vec3(h3(cell+1.3),h3(cell+2.7),h3(cell+5.1)); float dd=length(fract(sp)-o);
-              float tw=0.65+0.35*sin(time*(2.0+r*5.0)+r*90.0);
-              vec3 sc=mix(vec3(0.75,0.85,1.0),vec3(1.0,0.85,0.7),h3(cell+9.0));
-              c+=sc*smoothstep(0.16,0.0,dd)*tw*(r>0.996?2.2:0.9)*night*smoothstep(0.0,0.15,d.y); }
             vec3 n=normalize(vec3(0.35,0.62,0.7)); float bd=dot(d,n);
             float band=exp(-bd*bd*24.0); float dust=fb(d.xz*7.0+d.y*3.0);
             c+=vec3(0.45,0.5,0.75)*band*(0.35+0.65*dust)*0.16*night*smoothstep(0.0,0.25,d.y);
@@ -434,20 +435,20 @@ export class World {
                 vec3 mc=mix(mix(vec3(0.10,0.13,0.17),top*0.45,0.35), hor, haze);
                 mc+=sunCol*golden*pow(toward,2.0)*0.28*(1.0-fl*0.25);
                 mc=mix(mc, hor*0.55+vec3(0.02,0.03,0.05), night*0.6);
-                c=mix(c,mc,inm);
+                c=mix(c,mc,inm); occ=max(occ,inm);
               }
             }
           }
           // 구름: 층을 몇 걸음 밟으며 빛을 쌓는다 (해 쪽은 은빛 테두리, 노을엔 붉게, 비 오면 두껍고 어둡게, 밤엔 달빛)
           if(d.y>0.012){
             float t0=1.0/d.y, t1=1.7/d.y; t1=min(t1,t0+9.0);
-            int ST = cq>0.5 ? 10 : 6;
-            float dt=(t1-t0)/float(ST); float tt=t0+dt*fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))));
-            float T=1.0; vec3 acc=vec3(0.0);
+            int ST = cq>0.5 ? 16 : 9;
+            float dt=(t1-t0)/float(ST); float tt=t0+dt*0.5;
+            vec3 acc=vec3(0.0);
             float mu=dot(d,sunDir); float ph=0.55+1.5*pow(max(mu,0.0),6.0)+0.35*pow(max(mu,0.0),60.0);
             vec3 amb=mix(hor*0.9, top*1.1+vec3(0.06), 0.5);
             vec3 lightC=mix(vec3(1.0), sunCol*1.3+vec3(0.08), clamp(golden*0.85+0.1,0.0,1.0));
-            for(int i=0;i<12;i++){
+            for(int i=0;i<16;i++){
               if(i>=ST) break;
               vec3 p=d*tt; float top; float de=cdens(p,top);
               if(de>0.01){
@@ -466,8 +467,28 @@ export class World {
             c=mix(c, c*T+acc, fd);
           }
           if(d.y<0.0) c=mix(hor*0.85, c, smoothstep(-0.2,0.0,d.y));
-          float s=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.9988,0.9995,s)*4.0+pow(s,10.0)*(0.3+golden*0.5)+pow(s,200.0)*0.8);
-          float m=max(dot(d,moonDir),0.0); c+=vec3(0.85,0.9,1.0)*(smoothstep(0.9993,0.9996,m)*1.3+pow(m,60.0)*0.15+pow(m,8.0)*0.05)*night;
+          gl_FragColor=vec4(c,(1.0-occ)*T); }` });
+    this.skyBakeScene = new THREE.Scene(); const bq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.skyBakeMat); bq.frustumCulled = false; this.skyBakeScene.add(bq);
+    this.skyBakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.skyBand = -1;
+    this.skyU.bake = { value: this.skyRT.texture };
+    const m = new THREE.ShaderMaterial({
+      uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+      vertexShader: `varying vec3 vD; void main(){ vD=normalize(position); vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_Position.z=gl_Position.w; }`,
+      fragmentShader: `uniform vec3 hor,sunDir,sunCol,moonDir; uniform float night, time, golden; uniform sampler2D bake; varying vec3 vD;
+        float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+        void main(){
+          vec3 d=normalize(vD);
+          float e=asin(clamp(d.y,-1.0,1.0)); vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, sqrt(clamp((e+0.12)/1.6908,0.0,1.0)));
+          vec4 b=texture2D(bake,su); vec3 c=b.rgb; float vis=b.a;
+          if(night>0.01 && d.y>-0.02){
+            vec3 sp=d*160.0; vec3 cell=floor(sp); float r=h3(cell);
+            if(r>0.972){ vec3 o=vec3(h3(cell+1.3),h3(cell+2.7),h3(cell+5.1)); float dd=length(fract(sp)-o);
+              float tw=0.65+0.35*sin(time*(2.0+r*5.0)+r*90.0);
+              vec3 sc=mix(vec3(0.75,0.85,1.0),vec3(1.0,0.85,0.7),h3(cell+9.0));
+              c+=vis*sc*smoothstep(0.16,0.0,dd)*tw*(r>0.996?2.2:0.9)*night*smoothstep(0.0,0.15,d.y); }
+          }
+          float s=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.9988,0.9995,s)*4.0*vis+pow(s,10.0)*(0.3+golden*0.5)+pow(s,200.0)*0.8*(0.35+0.65*vis));
+          float m=max(dot(d,moonDir),0.0); c+=vec3(0.85,0.9,1.0)*(smoothstep(0.9993,0.9996,m)*1.3*vis+pow(m,60.0)*0.15+pow(m,8.0)*0.05)*night;
           gl_FragColor=vec4(c,1.0); }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), m);
@@ -561,8 +582,28 @@ export class World {
       };
       tmat.customProgramCacheKey = () => 'terrain-pbr';
     }
-    this.terrain = new THREE.Mesh(geo, tmat);
-    this.terrain.receiveShadow = true;
+    // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
+    this.terrain = new THREE.Group(); this.terrain.name = 'terrain';
+    const TN = 10, k = seg / TN, W = seg + 1, P = geo.attributes.position;
+    for (let tz = 0; tz < TN; tz++) for (let tx = 0; tx < TN; tx++) {
+      const idx = new Uint32Array(k * k * 6); let o = 0;
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (let i = tz * k; i < (tz + 1) * k; i++) for (let j = tx * k; j < (tx + 1) * k; j++) {
+        const a = i * W + j, b = a + W, c = b + 1, d = a + 1;
+        idx[o++] = a; idx[o++] = b; idx[o++] = d; idx[o++] = b; idx[o++] = c; idx[o++] = d;
+      }
+      for (let i = tz * k; i <= (tz + 1) * k; i++) for (let j = tx * k; j <= (tx + 1) * k; j++) {
+        const v = i * W + j, x = P.getX(v), y = P.getY(v), z = P.getZ(v);
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+      const g = new THREE.BufferGeometry();
+      for (const n in geo.attributes) g.setAttribute(n, geo.attributes[n]);
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+      g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+      const tm = new THREE.Mesh(g, tmat); tm.receiveShadow = true; tm.matrixAutoUpdate = false; tm.updateMatrix();
+      this.terrain.add(tm);
+    }
     this.scene.add(this.terrain);
   }
 
@@ -578,7 +619,7 @@ export class World {
     const nrm = new THREE.TextureLoader().load('tex/waternormals.webp', t => { m.uniforms.hasN.value = 1; }); nrm.wrapS = nrm.wrapT = THREE.RepeatWrapping; nrm.colorSpace = THREE.NoColorSpace; nrm.anisotropy = 4;
     const S = this.skyU;
     const u = { time: this.time.u, sunDir: S.sunDir, sunCol: S.sunCol, top: S.top, hor: S.hor, golden: S.golden, dayAmt: S.dayAmt, hasTex: S.hasTex, skyTex: S.skyTex, hdri: S.hdri, night: S.night,
-      light: { value: 1 }, shore: { value: tex }, nrm: { value: nrm }, hasN: { value: 0 } };
+      light: { value: 1 }, shore: { value: tex }, nrm: { value: nrm }, hasN: { value: 0 }, skyBake: { value: this.skyRT.texture } };
     const WAVES = `
       const int NW = 5;
       vec4 WV[5];   // dir.xy, wavelength, amplitude
@@ -610,11 +651,8 @@ export class World {
       fragmentShader: `uniform float time, light, golden, dayAmt, hasTex, hdri, night, hasN; uniform vec3 sunDir, sunCol, top, hor; uniform sampler2D shore, nrm, skyTex;
         varying vec3 vW; varying vec3 vN; varying float vCrest, vDep, vSw;
         #include <fog_pars_fragment>
-        vec3 sky(vec3 d){ float h=clamp(d.y,0.0,1.0); vec3 c=mix(hor,top,pow(h,0.5));
-          vec2 hz=normalize(d.xz+1e-4), sz=normalize(sunDir.xz+1e-4); float toward=max(dot(hz,sz),0.0);
-          c+=sunCol*golden*(pow(toward,3.0)*0.9+0.15)*pow(1.0-h,4.0)*0.85;
-          if(hasTex>0.5 && hdri>0.01){ vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, asin(clamp(max(d.y,0.004),-1.0,1.0))*0.31831+0.5); vec3 hd=pow(texture2D(skyTex,su).rgb,vec3(2.2)); c=mix(c,hd*1.05,dayAmt*hdri); }
-          return c; }
+        uniform sampler2D skyBake;
+        vec3 sky(vec3 d){ float e=asin(clamp(d.y,-1.0,1.0)); return texture2D(skyBake, vec2(atan(d.z,d.x)*0.15915+0.5, sqrt(clamp((e+0.12)/1.6908,0.0,1.0)))).rgb; }
         void main(){
           float dist=length(cameraPosition-vW);
           vec3 n=normalize(vN);
@@ -655,7 +693,7 @@ export class World {
     Object.assign(m.uniforms, u);
     this.waterMat = m;
     // 가운데 촘촘, 바깥 성긴 격자 (반경 700m, 중앙 간격 ~0.8m)
-    const SEG = this.q?.low ? 140 : 220, R = 700, pos = [], idx = [];
+    const SEG = this.q?.low ? 110 : 170, R = 700, pos = [], idx = [];
     const f = (t) => R * t * (0.12 + 0.88 * t * t);
     for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) pos.push(f(i / SEG * 2 - 1), 0, f(j / SEG * 2 - 1));
     for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const a = j * (SEG + 1) + i, b2 = a + 1, c2 = a + SEG + 1, d2 = c2 + 1; idx.push(a, c2, b2, b2, c2, d2); }
@@ -1125,20 +1163,32 @@ export class World {
           const fnn = ch.fcell.length;
           if (fn + fnn <= fcap) { fim.instanceMatrix.array.set(ch.f, fn * 16); fim.instanceColor.array.set(ch.fc, fn * 3); cellAttr.array.set(ch.fcell, fn); fn += fnn; }
         }
+        this.pending = built >= budget;
         if (chunks.size > 400) { for (const k of chunks.keys()) { chunks.delete(k); if (chunks.size < 250) break; } }
         im.count = n; fim.count = fn;
-        im.instanceMatrix.needsUpdate = im.instanceColor.needsUpdate = true; fim.instanceMatrix.needsUpdate = fim.instanceColor.needsUpdate = true; cellAttr.needsUpdate = true;
+        upl(im.instanceMatrix, n); upl(im.instanceColor, n); upl(fim.instanceMatrix, fn); upl(fim.instanceColor, fn); upl(cellAttr, fn);
       },
     };
     Object.defineProperty(im, 'visible', { get() { return this._vis ?? true; }, set(v) { this._vis = v; fim.visible = v; } });
   }
 
+  // 하늘 굽기: 첫 프레임엔 통째로, 그 뒤로는 띠 4개를 돌아가며 (프레임당 1/4)
+  bakeSky(renderer) {
+    if (!this.skyRT) return;
+    const rt = this.skyRT, H4 = Math.ceil(rt.height / 4), prev = renderer.getRenderTarget();
+    if (this.skyBand < 0) { rt.scissorTest = false; this.skyBand = 0; }
+    else { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % 4; }
+    renderer.setRenderTarget(rt); renderer.render(this.skyBakeScene, this.skyBakeCam); renderer.setRenderTarget(prev);
+  }
   cull(cam) {
     cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
     const fogFar = (this.scene.fog ? this.scene.fog.far : 400) + 15;
     this.cullT = (this.cullT || 0) + 1;
-    for (const c of this.cullers || []) if (c.dirty || this.cullT % 2 === 0) { c.update(cam, fogFar); c.dirty = false; }
-    if (this.grassField && this.cullT % 3 === 0) this.grassField.update(cam);
+    const lc = this._lc || (this._lc = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), f: 0 });
+    const moved = lc.p.distanceToSquared(cam.position) > 0.09 || Math.abs(lc.q.dot(cam.quaternion)) < 0.99996 || Math.abs(lc.f - fogFar) > 2;
+    if (moved && this.cullT % 2 === 0) { lc.p.copy(cam.position); lc.q.copy(cam.quaternion); lc.f = fogFar; }
+    for (const c of this.cullers || []) if (c.dirty || (moved && this.cullT % 2 === 0)) { c.update(cam, fogFar); c.dirty = false; }
+    if (this.grassField && (moved || this.grassField.pending) && this.cullT % 3 === 0) this.grassField.update(cam);
   }
   // ---------- 낮밤 갱신 (phase 0~1)
   updateSky(phase, playerPos, dt) {

@@ -365,7 +365,7 @@ class Leviathan {
 
 // ---------- 항해
 export const Sea = {
-  init(g, api) { G = g; A = api; setTimeout(loadDragon, 20000); },
+  init(g, api) { G = g; A = api; setInterval(() => { if (G.won && !dragonState && G.state === 'play') loadDragon(); }, 10000); },   // 탈출 준비가 끝났을 때만 미리 받기 (평소엔 끊김 없음)
   start() {
     const c = G.canoeObj; if (!c || G.voyage) return; loadDragon();
     const head = new V(c.position.x, 0, c.position.z).normalize();          // 섬 바깥쪽

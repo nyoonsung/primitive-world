@@ -10,7 +10,7 @@ export class Post {
   constructor(renderer, lite = false) {
     this.r = renderer; this.lite = lite;
     const o = { type: THREE.HalfFloatType, depthBuffer: false };
-    this.main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: lite ? 2 : 4 });
+    this.main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 });
     this.kA = new THREE.WebGLRenderTarget(4, 4, o); this.kB = new THREE.WebGLRenderTarget(4, 4, o);   // 가로 빛줄기(아나모픽)
     this.qA = new THREE.WebGLRenderTarget(4, 4, o); this.qB = new THREE.WebGLRenderTarget(4, 4, o);
     this.sA = new THREE.WebGLRenderTarget(4, 4, o); this.sB = new THREE.WebGLRenderTarget(4, 4, o);

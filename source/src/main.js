@@ -36,7 +36,7 @@ const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches;
 const quality = { low: coarse || params.has('low'), shadows: !params.has('low'), shadowSize: coarse ? 1024 : 2048 };
 // 터치 기기 중간 단계: 지오메트리는 가볍게, 후처리(빛 번짐·햇살·플레어)는 가벼운 판으로 켠다. 프레임이 못 버티면 자동으로 끈다
-quality.mid = coarse && !params.has('low') && !params.has('nopost');
+quality.mid = coarse && !params.has('low') && !params.has('nopost') && Math.min(screen.width, screen.height) >= 700;
 try { if (localStorage.getItem('primalwild.low') === '1') quality.low = true; } catch (e) { }
 quality.shadows = !quality.low || !coarse;
 
@@ -45,7 +45,7 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !quality.low, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.low ? 1 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = quality.shadows; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.enabled = quality.shadows; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 700);
@@ -226,7 +226,7 @@ function goFull() {
 // ---------- 초기 구성
 let world, fx, builds, player = null;
 function setupWorld() {
-  world = new World(scene, quality, G.tex);
+  quality.renderer = renderer; world = new World(scene, quality, G.tex);
   G.world = world;
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds;
@@ -271,12 +271,12 @@ function dynRes() {
   if (navigator.webdriver) return; // 자동 테스트(소프트웨어 렌더링)에서는 끔
   const now = performance.now(), ft = Math.min(0.2, (now - DR.last) / 1000); DR.last = now;
   DR.ema += (ft - DR.ema) * 0.08; DR.t += ft;
-  if (DR.t < 1.0) return; DR.t = 0;
+  if (DR.t < 0.5) return; DR.t = 0;
   let s = DR.scale;
-  if (DR.ema > 1 / 42) s = Math.max(0.65, s - 0.1); else if (DR.ema < 1 / 56) s = Math.min(1, s + 0.05);
+  if (DR.ema > 1 / 45) s = Math.max(0.5, s - 0.1); else if (DR.ema < 1 / 57) s = Math.min(1, s + 0.05);
   if (s !== DR.scale) { DR.scale = s; const pr = Math.max(0.5, prCap() * s); renderer.setPixelRatio(pr); }
-  DR.slow = (s <= 0.65 && DR.ema > 1 / 38) ? (DR.slow || 0) + 1 : 0;
-  if (DR.slow >= 4 && quality.mid && !quality.noPost) { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
+  DR.slow = (s <= 0.6 && DR.ema > 1 / 40) ? (DR.slow || 0) + 1 : 0;
+  if (DR.slow >= 3 && !quality.noPost) { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
 }
 // 동물: 안개 너머는 숨기고, 가까운 것만 그림자
 function cullActors() {
@@ -292,7 +292,9 @@ function cullActors() {
 let post = null;
 function renderFrame() {
   if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
-  if (world) { world.cull(camera); cullActors(); }
+  if (world) { world.bakeSky(renderer); world.cull(camera); cullActors(); }
+  // 그림자 지도는 매 프레임 다시 그리지 않는다 (PC 2프레임, 터치 3프레임마다) — 그림자 패스가 나무 수만 그루를 한 번 더 그리기 때문
+  if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % (coarse ? 3 : 2) === 0; }
   if (G.ambient && G.player) {
     const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
     if (!quality.low || quality.mid) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
@@ -338,6 +340,7 @@ function resetRun() {
 }
 function startGame(charId, save) {
   goFull();
+  setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
   player = new Player(scene, G.models, charId); G.player = player; player.groundFn = (x, z, y) => builds.groundAt(x, z, y);
@@ -1802,13 +1805,14 @@ function titleFrame(dt, t) {
 // ---------- 메인 루프
 let last = performance.now(), acc = 0, mapT = 0, hudT = 0;
 const STEP = 1 / 60;
+const _rimN = new THREE.Color(0.55, 0.7, 1.0), _rimG = new THREE.Color(1, 0.6, 0.35);
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (G.state === 'play' && !G.modal) {
     acc += dt;
-    let n = 0; while (acc >= STEP && n < 5) { step(STEP); acc -= STEP; n++; }
-    if (n === 5) acc = 0;
+    let n = 0; while (acc >= STEP && n < 3) { step(STEP); acc -= STEP; n++; }
+    if (n === 3) acc = 0;   // 느린 프레임에서 로직이 몰려 더 느려지는 악순환 방지
     // 자동 저장 (45초마다, 살아 있고 결전 중이 아닐 때)
     G.autoT = (G.autoT || 0) + dt;
     if (G.autoT > 45 && G.respawnT < 0 && !G.finale) { G.autoT = 0; writeSave(); }
@@ -1819,8 +1823,8 @@ function frame(now) {
     hudT -= dt; if (hudT <= 0) { hudT = 0.08; updHud(dt); }
     mapT -= dt; if (mapT <= 0) { mapT = 0.25; drawMap(); }
     G.night = world.updateSky(G.phase, player.pos, dt); Ev.postSky();
-    RIM.color.value.setRGB(1, 0.86, 0.66).lerp(new THREE.Color(0.55, 0.7, 1.0), G.night); RIM.strength.value = 0.3 - G.night * 0.16 + (world.skyU.golden.value || 0) * 0.25; RIM.color.value.lerp(new THREE.Color(1, 0.6, 0.35), (world.skyU.golden.value || 0) * 0.6);
-    const nearestFire = builds.places.filter(p => p.kind === 'fire' && p.lit).reduce((m, p) => Math.min(m, Math.hypot(p.x - player.pos.x, p.z - player.pos.z)), 99);
+    RIM.color.value.setRGB(1, 0.86, 0.66).lerp(_rimN, G.night); RIM.strength.value = 0.3 - G.night * 0.16 + (world.skyU.golden.value || 0) * 0.25; RIM.color.value.lerp(_rimG, (world.skyU.golden.value || 0) * 0.6);
+    let nearestFire = 99; for (const p of builds.places) if (p.kind === 'fire' && p.lit) { const dd = Math.hypot(p.x - player.pos.x, p.z - player.pos.z); if (dd < nearestFire) nearestFire = dd; }
     setAmbience(clamp(1 - nearestFire / 14, 0, 1), 0.04 + G.night * 0.05);
     if (G.hp < G.maxHp * 0.25 && G.respawnT < 0) { G.heartT = (G.heartT || 0) - dt; if (G.heartT <= 0) { G.heartT = 1.1; sfx.heart(); } }
   } else if (G.state === 'sleep') {
