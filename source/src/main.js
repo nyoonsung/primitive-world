@@ -355,7 +355,7 @@ function resetRun() {
   G.beacon = null; G.canoe = false; G.finale = false; G.won = false; G.sailed = false; G.boss = null; G.alpha = null;
 }
 function startGame(charId, save) {
-  goFull(); setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
+  goFull(); G.vm = vm; setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
   setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
@@ -1749,10 +1749,14 @@ function updateCameraFP(dt) {
 }
 // 1인칭일 때 내 머리는 숨긴다 (카메라가 머릿속에 들어가 화면을 가리지 않게)
 function fpHead() {
-  const hb = player && player.bones && player.bones.Head;
-  const want = fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv) ? 0.001 : 1;
+  // 1인칭에선 내 몸(무기·방패 포함)을 화면에서 빼되 그림자에는 남긴다: 몸을 레이어 1로 옮기고, 해의 그림자 카메라만 레이어 1을 본다
+  const on = !!player && fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv);
+  if (player && (fpHead.on !== on || fpHead.p !== player)) {
+    fpHead.on = on; fpHead.p = player;
+    if (world && !fpHead.sh) { world.sun.shadow.camera.layers.enable(1); fpHead.sh = true; }
+    player.root.traverse(o => { if (o.isMesh || o.isSprite || o.isPoints) o.layers.set(on ? 1 : 0); });
+  }
   const xs = fpMode && G.state === 'play' && !G.modal; if (xs !== fpHead.x) { fpHead.x = xs; $('xhair')?.classList.toggle('hide', !xs); }
-  if (hb && hb.scale.x !== want) { hb.scale.setScalar(want); for (const n of ['LeftShoulder', 'RightShoulder']) player.bones[n]?.scale.setScalar(want); }
 }
 
 // ---------- 정령 짐승
