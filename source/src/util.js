@@ -46,7 +46,25 @@ export const SEA_R = 186;
 export const VOLC = { x: 150, z: -30 };
 export const PEAK = { x: -10, z: -165 };
 
+// ---------- 빛나는 심연 (지하 세계): 섬에서 1km 떨어진 좌표에 따로 있다. 같은 H/zoneAt 을 쓰므로 이동·건축·적·채집이 그대로 동작한다
+export const AB = { x: 1000, z: 0, R: 112 };
+export const isAbyss = (x) => x > 700;
+export const AZONES = {
+  abyss_gate: { x: 1000, z: 86, r: 17 }, glowwood: { x: 958, z: 30, r: 48 }, crystal: { x: 1052, z: 24, r: 46 }, starlake: { x: 962, z: -52, r: 34 }, temple: { x: 1042, z: -58, r: 34 },
+};
+function abyssH(x, z) {
+  const r = Math.hypot(x - AB.x, z - AB.z), A = AZONES;
+  let h = 2.4 + fbm(x * 0.03 + 5, z * 0.03) * 1.9 + fbm(x * 0.11, z * 0.11 + 3) * 0.45;
+  h += Math.abs(fbm(x * 0.055, z * 0.055)) * 5.5 * g(x, z, A.crystal.x, A.crystal.z, 34);
+  h = Math.max(0.75, h);
+  h = lerp(h, 5.4, smooth(27, 17, Math.hypot(x - A.temple.x, z - A.temple.z)));      // 신전 터: 평평한 단
+  h = lerp(h, 2.2, smooth(16, 8, Math.hypot(x - A.abyss_gate.x, z - A.abyss_gate.z)));
+  h = lerp(h, -4.2, smooth(27, 12, Math.hypot((x - A.starlake.x) * 0.9, z - A.starlake.z)));  // 별빛 호수
+  const e = smooth(AB.R - 13, AB.R + 5, r + fbm(x * 0.06, z * 0.06) * 6);
+  return h + e * e * 42;
+}
 export function H(x, z) {
+  if (x > 700) return abyssH(x, z);
   const r = Math.hypot(x, z);
   let h = 1.4 + fbm(x * 0.018, z * 0.018) * 2.6;
   h += 7.5 * g(x, z, 70, 22, 30) + 3.5 * g(x, z, 52, 48, 18) + 4 * g(x, z, 86, -8, 16);
@@ -70,6 +88,7 @@ export function H(x, z) {
 }
 
 export function zoneAt(x, z) {
+  if (x > 700) { let b = 'glowwood', d0 = 1e9; for (const k in AZONES) { const Z = AZONES[k], d = Math.hypot(x - Z.x, z - Z.z) / Z.r; if (d < d0) { d0 = d; b = k; } } return b; }
   if (Math.hypot(x, z) < 17) return 'camp';
   let best = 'meadow', bd = 1e9;
   for (const k in ZONES) {
@@ -80,6 +99,6 @@ export function zoneAt(x, z) {
   if (bd > 1.35) return 'meadow';
   return best;
 }
-export const ZONE_NAME = { camp: '캠프', forest: '북쪽 숲', hills: '동쪽 바위 언덕', swamp: '서쪽 늪지', meadow: '남쪽 초원', snow: '북쪽 설산', volcano: '동쪽 화산', beach: '남쪽 해변', canyon: '광산 협곡' };
+export const ZONE_NAME = { camp: '캠프', forest: '북쪽 숲', hills: '동쪽 바위 언덕', swamp: '서쪽 늪지', meadow: '남쪽 초원', snow: '북쪽 설산', volcano: '동쪽 화산', beach: '남쪽 해변', canyon: '광산 협곡', abyss_gate: '심연의 입구', glowwood: '빛버섯 숲', crystal: '수정 벌판', starlake: '별빛 호수', temple: '잠긴 신전' };
 // 지역별 추위 (밤낮 상관없이 더해지는 체온 손실)
 export const ZONE_COLD = { snow: 1.6, volcano: -1.2 };

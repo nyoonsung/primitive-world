@@ -132,7 +132,7 @@ class Part {   // 공격받는 부위 (적 목록용)
 // ---------- 괴물
 class Leviathan {
   constructor() {
-    this.maxHp = Math.round(1700 * Math.max(1, (G.mode?.alphaHp || 1) / 1.5)); this.hp = this.maxHp; this.dead = false; this.t = 0;
+    this.maxHp = Math.round(1700 * (G.Abyss?.dragonMul() || 1) * Math.max(1, (G.mode?.alphaHp || 1) / 1.5)); this.hp = this.maxHp; this.dead = false; this.t = 0;
     const mSkin = new THREE.MeshStandardMaterial({ color: 0x1d4b52, roughness: 0.38, metalness: 0.15, emissive: 0x031416 });
     const mBelly = new THREE.MeshStandardMaterial({ color: 0x8fa58a, roughness: 0.55 });
     const mEye = new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0xffb000, emissiveIntensity: 2.2, roughness: 0.2 });

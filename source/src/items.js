@@ -12,7 +12,7 @@ const armor = (c) => sv(`<path d="M7 3l5 2 5-2 4 5-3 3v10H6V11L3 8z" fill="${c}"
 const bowl = (c) => sv(`<path d="M3 11h18a9 7 0 0 1-18 0z" fill="#8a5a30"/><ellipse cx="12" cy="11" rx="9" ry="2.4" fill="${c}"/>`);
 const shield = (c) => sv(`<path d="M12 2l8 3v6c0 6-4 9-8 11-4-2-8-5-8-11V5z" fill="${c}" stroke="#3a2a1a"/><circle cx="12" cy="11" r="2.4" fill="#bbb"/>`);
 const arrow = (c) => sv(`<path d="M4 20L19 5" stroke="#c8a070" stroke-width="2"/><path d="M19 5l-6 1 5 5z" fill="${c}"/><path d="M4 20l1-5M4 20l5-1" stroke="#e0e0e0" stroke-width="2"/>`);
-export const BRONZE = 0xc8853e, IRON = 0x9aa3ad;
+export const BRONZE = 0xc8853e, IRON = 0x9aa3ad, MOON = 0xa8bcff;
 
 export const ICON = Object.assign({}, BASE_ICON, {
   spirit_dust: sv('<circle cx="8" cy="9" r="2.2" fill="#9fffd0"/><circle cx="15" cy="7" r="1.6" fill="#a0c8ff"/><circle cx="13" cy="15" r="2.6" fill="#c8ffe8"/><circle cx="7" cy="17" r="1.3" fill="#9fffd0"/>'),
@@ -62,6 +62,15 @@ export const ICON = Object.assign({}, BASE_ICON, {
   sail: sv('<path d="M6 3v18M6 4c8 2 12 8 12 14H6z" fill="#e8dcc0" stroke="#8a7050"/>'),
   scale: sv('<path d="M12 3c5 3 8 7 8 11a8 8 0 0 1-16 0c0-4 3-8 8-11z" fill="#4a7a4a"/><path d="M8 12c2 1 6 1 8 0M8 16c2 1 6 1 8 0" stroke="#2a4a2a"/>'),
   eagle_plume: sv('<path d="M5 20C8 11 13 5 20 3c-2 8-7 13-15 17z" fill="#d8a040"/><path d="M5 20L16 8" stroke="#6a4010"/>'),
+  glowcap: sv('<path d="M4 13a8 8 0 0 1 16 0c-2 2-14 2-16 0z" fill="#ffc850"/><path d="M6 14h12" stroke="#fff3c0" stroke-width="2"/><rect x="10" y="14" width="4" height="7" rx="1.6" fill="#efe4f4"/>'),
+  glow_silk: sv('<path d="M5 18c0-7 5-5 7-9s7-3 7 2-6 4-8 8" stroke="#6affc0" stroke-width="2" fill="none"/><path d="M4 12c5-4 11 5 16 0" stroke="#40e0e8" stroke-width="1.6" fill="none"/>'),
+  lumen: sv('<path d="M12 2l4 7-1.500 12h-5L8 9z" fill="#ffe887"/><path d="M12 2v19M8 9h8" stroke="#fff" stroke-width="1"/><path d="M5 11l2 8M19 11l-2 8" stroke="#ffd040" stroke-width="2"/>'),
+  moon_ore: ore('#e8f2ff', '#3a3f5a'), moon_ingot: ingot('#8fa4d8', '#e2ecff'),
+  abyss_heart: sv('<path d="M12 21C5 15 3 11 5 7c2-3 6-2 7 1 1-3 5-4 7-1 2 4 0 8-7 14z" fill="#30d8ff"/><path d="M12 8l-2 4 3 2-2 4" stroke="#fff" stroke-width="1.4" fill="none"/>'),
+  heart_charm: sv('<path d="M8 3c2 3 6 3 8 0" stroke="#c8a070" stroke-width="1.5" fill="none"/><path d="M12 21c-5-4-7-7-5.500-10C8 9 11 9.500 12 12c1-2.500 4-3 5.500-1 1.500 3-.5 6-5.500 10z" fill="#60e8ff" stroke="#e2ecff"/>'),
+  glow_stew: bowl('#40d8c0'), glow_tonic: sv('<path d="M9 3h6v4l4 6a6 6 0 0 1-14 0l4-6z" fill="#40e8d0"/><rect x="9" y="2" width="6" height="2" fill="#8a6040"/>'),
+  moon_pick: pick('#c8d8ff'), moon_sword: sword('#c8d8ff'), moon_spear: spear('#c8d8ff'), moon_bow: BASE_ICON.bow, moon_shield: shield('#9fb4e8'), moon_armor: armor('#9fb4e8'), moon_arrow: arrow('#c8d8ff'),
+  lumen_lantern: sv('<rect x="8" y="7" width="8" height="12" rx="2" fill="#5a6088"/><path d="M12 9l2.500 4-2.500 5-2.500-5z" fill="#ffe887"/><path d="M10 7c0-3 4-3 4 0" stroke="#5a6088" fill="none" stroke-width="1.5"/>'),
   saber_fang: sv('<path d="M7 3c4 3 9 3 12 0-1 9-5 15-9 19-1-7-2-13-3-19z" fill="#fff4d8" stroke="#c0a070"/>'),
 });
 
@@ -76,13 +85,15 @@ export const ITEMS = {
   mushroom: '버섯', seed: '밀 씨앗', wheat: '밀', flour: '밀가루', bread: '빵', jerky: '육포', stew: '고기 스튜', soup: '버섯 수프',
   potion: '치유 물약', salve: '상처 연고', bronze_arrow: '청동 화살', iron_arrow: '철 화살',
   scale: '악어왕 비늘', eagle_plume: '여왕의 깃털', saber_fang: '검치 송곳니',
+  glowcap: '빛버섯', glow_silk: '빛실', lumen: '빛수정', moon_ore: '달은 광석', moon_ingot: '달은 주괴', abyss_heart: '심연의 심장', heart_charm: '심장 부적', glow_stew: '빛버섯 스튜', glow_tonic: '빛의 영약', moon_arrow: '달은 화살',
 };
 export const INV_GROUPS = [
   ['기본', ['wood', 'stone', 'fiber', 'clay', 'plank', 'rope', 'brick']],
   ['짐승', ['meat', 'hide', 'leather', 'fang', 'bone', 'feather', 'claw', 'scale', 'eagle_plume', 'saber_fang']],
   ['광물', ['coal', 'charcoal', 'copper_ore', 'tin_ore', 'iron_ore', 'obsidian', 'copper_ingot', 'tin_ingot', 'bronze_ingot', 'iron_ingot']],
-  ['음식·약', ['berry', 'mushroom', 'cooked', 'jerky', 'bread', 'stew', 'soup', 'herb', 'poultice', 'salve', 'potion', 'seed', 'wheat', 'flour']],
-  ['탄환', ['arrow', 'bronze_arrow', 'iron_arrow']],
+  ['심연', ['glowcap', 'glow_silk', 'lumen', 'moon_ore', 'moon_ingot', 'abyss_heart', 'heart_charm']],
+  ['음식·약', ['glow_stew', 'glow_tonic', 'berry', 'mushroom', 'cooked', 'jerky', 'bread', 'stew', 'soup', 'herb', 'poultice', 'salve', 'potion', 'seed', 'wheat', 'flour']],
+  ['탄환', ['arrow', 'bronze_arrow', 'iron_arrow', 'moon_arrow']],
   ['신비', ['spirit_dust', 'star_iron', 'relic', 'pet_treat', 'star_charm']],
 ];
 // HUD 빠른 표시용
@@ -90,10 +101,11 @@ export const INV_QUICK = ['wood', 'stone', 'fiber', 'plank', 'hide', 'coal', 'co
 
 // 음식: [허기, 체력, 효과]
 export const FOODS = {
+  glow_stew: [75, 45, 'regen'], glowcap: [14, 6],
   stew: [60, 25, 'regen'], bread: [42, 8], cooked: [32, 10], jerky: [26, 6], soup: [34, 18, 'warm'], berry: [9, 2], mushroom: [7, 0], meat: [12, 0, 'raw'],
 };
-export const FOOD_ORDER = ['stew', 'bread', 'soup', 'cooked', 'jerky', 'berry', 'mushroom', 'meat'];
-export const MEDS = { poultice: 45, salve: 70, potion: 120 };
+export const FOOD_ORDER = ['glow_stew', 'stew', 'bread', 'soup', 'cooked', 'jerky', 'berry', 'glowcap', 'mushroom', 'meat'];
+export const MEDS = { poultice: 45, salve: 70, potion: 120, glow_tonic: 200 };
 
 // 장비: base = 모델/동작 종류
 // mine = 곡괭이 등급(0 맨손·몽둥이, 1 돌, 2 청동, 3 철), chop = 나무 채집량
@@ -116,15 +128,20 @@ export const EQUIP = {
   iron_spear: { name: '철 창', base: 'spear', dmg: 37, chop: 1, tier: 3, tint: IRON },
   longbow: { name: '장궁', base: 'bow', dmg: 46, tier: 3, tint: 0x5a3a20 },
   obsidian_spear: { name: '흑요석 창', base: 'spear', dmg: 38, chop: 1, tier: 3, tint: 0x2a2038 },
+  moon_sword: { name: '달은 검', base: 'sword', dmg: 62, chop: 1, tier: 4, tint: MOON },
+  moon_spear: { name: '달은 창', base: 'spear', dmg: 52, chop: 1, tier: 4, tint: MOON },
+  moon_pick: { name: '달은 곡괭이', base: 'pick', dmg: 30, mine: 4, chop: 2, tier: 4, tint: MOON },
+  moon_bow: { name: '달은 활', base: 'bow', dmg: 64, tier: 4, tint: MOON },
   bone_club: { name: '뼈 몽둥이', base: 'club', dmg: 21, mine: 0, chop: 2, tier: 1, tint: 0xe8dcc0 },
 };
 export const OFFHANDS = {
   wood_shield: { name: '나무 방패', block: 0.8, tint: null }, bronze_shield: { name: '청동 방패', block: 0.88, tint: BRONZE }, iron_shield: { name: '철 방패', block: 0.94, tint: IRON },
+  moon_shield: { name: '달은 방패', block: 0.97, tint: MOON }, lumen_lantern: { name: '빛수정 등', light: 2.3 },
   torch: { name: '횃불' }, lantern: { name: '등불', light: 1.6 },
 };
 export const ARMORS = {
   hide_armor: { name: '가죽 옷', def: 0.15, cold: 0.6 }, fur_cloak: { name: '털가죽 외투', def: 0.1, cold: 0.25 },
-  leather_armor: { name: '무두질 갑옷', def: 0.28, cold: 0.55 }, bronze_armor: { name: '청동 갑옷', def: 0.42, cold: 0.6 }, iron_armor: { name: '철 갑옷', def: 0.55, cold: 0.6 },
+  leather_armor: { name: '무두질 갑옷', def: 0.28, cold: 0.55 }, bronze_armor: { name: '청동 갑옷', def: 0.42, cold: 0.6 }, iron_armor: { name: '철 갑옷', def: 0.55, cold: 0.6 }, moon_armor: { name: '달은 갑옷', def: 0.66, cold: 0.3 },
 };
 
 // 작업 장소
@@ -195,6 +212,19 @@ export const RECIPES = [
   R('iron_armor', '철 갑옷', 'anvil', { iron_ingot: 10, leather: 3 }, 'a:iron_armor', '방어구', '피해 55% 감소.'),
   R('longbow', '장궁', 'anvil', { plank: 4, rope: 3, iron_ingot: 1, eagle_plume: 1 }, 'longbow', '무기', '멀리, 강하게.'),
   R('iron_arrow', '철 화살 ×8', 'anvil', { iron_ingot: 1, wood: 2, feather: 2 }, { iron_arrow: 8 }, '탄환', '돌화살의 2배 위력.', { icon: 'iron_arrow' }),
+  // ---- 빛나는 심연
+  R('moon_ingot', '달은 주괴', 'furnace', { moon_ore: 2, lumen: 1, coal: 1 }, { moon_ingot: 1 }, '심연', '빛수정을 함께 넣어야 녹는다.', { alt: { charcoal: 1 } }),
+  R('moon_pick', '달은 곡괭이', 'anvil', { moon_ingot: 3, plank: 2, glow_silk: 1 }, 'moon_pick', '심연', '심연의 광물을 두 배로 캔다.'),
+  R('moon_sword', '달은 검', 'anvil', { moon_ingot: 4, leather: 1, glow_silk: 2 }, 'moon_sword', '심연', '철 검보다 40% 강하다.'),
+  R('moon_spear', '달은 창', 'anvil', { moon_ingot: 3, plank: 2, glow_silk: 2 }, 'moon_spear', '심연', '길고 빠른 찌르기.'),
+  R('moon_bow', '달은 활', 'anvil', { moon_ingot: 3, plank: 3, glow_silk: 4 }, 'moon_bow', '심연', '빛실 시위. 가장 강한 활.'),
+  R('moon_arrow', '달은 화살 ×8', 'anvil', { moon_ingot: 1, wood: 2, feather: 2 }, { moon_arrow: 8 }, '심연', '돌화살의 2.7배 위력.', { icon: 'moon_arrow' }),
+  R('moon_shield', '달은 방패', 'anvil', { moon_ingot: 4, plank: 2 }, 'o:moon_shield', '심연', '정면 피해 97% 감소.'),
+  R('moon_armor', '달은 갑옷', 'anvil', { moon_ingot: 8, leather: 3, glow_silk: 4 }, 'a:moon_armor', '심연', '피해 66%, 추위 70% 감소.'),
+  R('lumen_lantern', '빛수정 등', 'anvil', { iron_ingot: 1, lumen: 3, glow_silk: 1 }, 'o:lumen_lantern', '심연', '꺼지지 않는 등불. 등불보다 훨씬 밝다.'),
+  R('glow_stew', '빛버섯 스튜 ×2', 'pot', { glowcap: 2, cooked: 1 }, { glow_stew: 2 }, '심연', '허기 75, 체력 45, 1분간 재생.', { icon: 'glow_stew' }),
+  R('glow_tonic', '빛의 영약', 'pot', { glowcap: 2, herb: 2, lumen: 1 }, { glow_tonic: 1 }, '심연', 'H로 사용. 체력 200 회복.'),
+  R('heart_charm', '심장 부적', 'anvil', { abyss_heart: 1, moon_ingot: 2, glow_silk: 2 }, { heart_charm: 1 }, '심연', '최대 체력 +30(영구). 심해의 군주가 이 소리를 두려워한다.', { icon: 'heart_charm' }),
   // ---- 추가 제작
   R('bone_club', '뼈 몽둥이', 'bench', { bone: 3, wood: 2, rope: 1 }, 'bone_club', '무기', '송곳니를 박은 묵직한 몽둥이.'),
   R('bone_arrow', '뼈 화살 ×6', 'bench', { bone: 1, wood: 1, feather: 1 }, { arrow: 6 }, '탄환', '뼈를 깎아 만든 화살촉.', { icon: 'arrow' }),
@@ -231,7 +261,7 @@ ITEMS.sail = '돛'; ITEMS.bark = '나무껍질';
 RECIPES.find(r => r.id === 'leather').cost = { hide: 2, wood: 1 };
 RECIPES.find(r => r.id === 'leather').give = { leather: 2 }; RECIPES.find(r => r.id === 'leather').name = '무두질 가죽 ×2';
 export const RECIPES_VISIBLE = () => RECIPES.filter(r => !r.hidden);
-export const RECIPE_CATS = ['전체', '도구', '무기', '방어구', '재료', '광물', '음식·약', '탄환', '설치물', '정령', '여정'];
+export const RECIPE_CATS = ['전체', '도구', '무기', '방어구', '재료', '광물', '음식·약', '탄환', '설치물', '정령', '심연', '여정'];
 
 // 설치물 (건축 모드 슬롯이 아닌 아이템으로 설치)
 export const PLACEABLE = { furnace: '화로', pot: '조리솥', tanner: '무두질대', chest: '나무 상자', farm: '밭', totem: '귀환 토템', anvil: '모루' };

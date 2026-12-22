@@ -613,7 +613,7 @@ export class Player {
     for (const w in this.weapons) this.weapons[w].visible = w === k;
     const g = this.weapons[k];
     if (!g.userData.mats) { g.userData.mats = []; g.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); g.userData.mats.push([o.material, o.material.color.clone(), o.material.metalness]); } }); }
-    for (const [m, c0, mt] of g.userData.mats) { if (E.tint) { m.color.copy(c0).lerp(new THREE.Color(E.tint), k === 'pick' && m !== g.userData.head ? 0 : 0.75); m.metalness = k === 'bow' ? mt : 0.55; } else { m.color.copy(c0); m.metalness = mt; } }
+    for (const [m, c0, mt] of g.userData.mats) { if (m.emissive) { m.emissive.setHex(E.tier === 4 ? 0x5a78d8 : 0); m.emissiveIntensity = E.tier === 4 ? 0.38 : 1; } if (E.tint) { m.color.copy(c0).lerp(new THREE.Color(E.tint), k === 'pick' && m !== g.userData.head ? 0 : 0.75); m.metalness = k === 'bow' ? mt : 0.55; } else { m.color.copy(c0); m.metalness = mt; } }
   }
   setOffhand(item) {
     this.offItem = item; const k = !item || item === 'none' ? 'none' : item.includes('shield') ? 'shield' : 'torch'; this.offhand = k;
@@ -784,6 +784,14 @@ export class Player {
 
 // ---------- 야생동물 정의
 export const TYPES = {
+  // ---- 빛나는 심연
+  glowrabbit: { wallDmg: 0, name: '이끼토끼', model: 'wild-rabbit', ai: 'rabbit', size: 0.75, faceX: true, tint: 0x2a6a70, glow: 0x20e0c0, glowK: 0.3, hp: 30, walk: 2, run: 7.4, r: 0.35, detect: 8, passive: true, drops: { meat: 1, glow_silk: 1 }, bob: 0.25, score: 15 },
+  glowdeer: { name: '등불사슴', model: 'wild-deer', ai: 'deer', size: 2.3, by: 'h', tint: 0x2a4a80, glow: 0x40a0ff, glowK: 0.26, hp: 70, walk: 2.2, run: 9.5, r: 0.7, detect: 13, passive: true, drops: { meat: 3, hide: 2, glow_silk: 2 }, bob: 0.08, score: 35 },
+  gloomwolf: { wallDmg: 6, name: '심연 늑대', model: 'wild-wolf', ai: 'wolf', size: 2.0, tint: 0x181030, glow: 0x7a40ff, glowK: 0.24, hp: 130, walk: 2.8, run: 8.4, r: 0.65, detect: 17, attacks: ['bite'], dmg: { bite: 19 }, drops: { meat: 1, hide: 2, fang: 2 }, bob: 0.07, score: 70 },
+  crystalboar: { wallDmg: 14, name: '수정 멧돼지', model: 'wild-boar', ai: 'boar', size: 2.1, faceX: true, tint: 0x283858, glow: 0x30b0ff, glowK: 0.16, hp: 210, walk: 2.2, run: 7.4, r: 0.9, detect: 11, territorial: true, attacks: ['charge', 'bite'], dmg: { bite: 18, charge: 34 }, drops: { meat: 3, hide: 2, lumen: 1 }, bob: 0.06, score: 90 },
+  palecroc: { wallDmg: 8, name: '눈먼 악어', model: 'swamp-crocodile', ai: 'croc', size: 4.2, faceX: true, tint: 0xb8d8e0, glow: 0x60d0d0, glowK: 0.14, hp: 260, walk: 1.4, run: 4.2, r: 1.1, detect: 8, water: true, attacks: ['lunge', 'bite'], dmg: { bite: 20, lunge: 32 }, drops: { meat: 3, hide: 3, fang: 2 }, bob: 0.02, score: 110 },
+  glowbat: { name: '천장 매', model: 'giant-eagle', ai: 'eagle', size: 1.5, faceX: true, tint: 0x301848, glow: 0xff50c0, glowK: 0.22, hp: 70, walk: 8, run: 19, r: 0.8, detect: 24, fly: true, attacks: ['swoop'], dmg: { swoop: 20 }, drops: { feather: 3, glow_silk: 1 }, bob: 0, score: 60 },
+  gloomsaber: { wallDmg: 30, name: '신전의 검치호', model: 'saber-predator', ai: 'saber', size: 2.9, faceX: true, tint: 0x14202e, glow: 0x20ffd0, glowK: 0.2, hp: 420, walk: 2.4, run: 8.8, r: 1.15, detect: 16, attacks: ['pounce', 'combo'], dmg: { pounce: 34, combo: 15 }, drops: { fang: 4, hide: 3, lumen: 2 }, bob: 0.05, score: 260 },
   rabbit: { wallDmg: 0, name: '산토끼', model: 'wild-rabbit', size: 0.7, faceX: true, hp: 18, walk: 2, run: 7.2, r: 0.35, detect: 8, passive: true, drops: { meat: 1 }, bob: 0.25, score: 10 },
   deer: { name: '사슴', model: 'wild-deer', size: 2.1, by: 'h', hp: 40, walk: 2.2, run: 9.5, r: 0.7, detect: 14, passive: true, drops: { meat: 3, hide: 2, bone: 1 }, bob: 0.08, score: 25 },
   boar: { wallDmg: 6, name: '멧돼지', model: 'wild-boar', size: 1.6, faceX: true, hp: 65, walk: 2.4, run: 6.6, r: 0.75, detect: 8, territorial: true, fearFire: true, attacks: ['charge', 'bite'], dmg: { bite: 8, charge: 16 }, drops: { meat: 2, hide: 1 }, bob: 0.06, score: 30 },
@@ -807,17 +815,19 @@ export class Enemy {
     this.maxHp = Math.round(this.c.hp * (this.alpha ? g.mode.alphaHp : 1) * (opts.hpMul || 1));
     this.hp = this.maxHp; this.r = this.c.r * scale;
     const src = g.models[this.c.model];
-    this.model = src ? normalizeModel(src, { size: this.c.size * scale, by: this.c.by, faceX: this.c.faceX }) : fallbackModel(0x6a5040, this.c.size * 0.4 * scale, this.c.size * 0.5 * scale, this.c.size * scale);
+    this.model = this.c.build ? this.c.build(this.c.size * scale, this) : src ? normalizeModel(src, { size: this.c.size * scale, by: this.c.by, faceX: this.c.faceX }) : fallbackModel(0x6a5040, this.c.size * 0.4 * scale, this.c.size * 0.5 * scale, this.c.size * scale);
     const tint = opts.tint ?? this.c.tint;
     if (tint) for (const m of this.model.userData.mats) { m.color = m.color.clone().lerp(new THREE.Color(tint), 0.6); }
     else if (this.alpha) for (const m of this.model.userData.mats) { m.color = m.color.clone().multiplyScalar(0.75); m.color.r *= 1.2; }
     this.root = new THREE.Group(); this.body = new THREE.Group(); this.body.add(this.model); this.root.add(this.body);
     g.scene.add(this.root);
     this.mats = this.model.userData.mats;
+    if (this.c.glow) for (const m of this.mats) { m.userData.glow = new THREE.Color(this.c.glow); m.userData.glowK = this.c.glowK || 0.22; }
+    if (this.c.deco) this.c.deco(this);
     for (const m of this.mats) addRim(m);
-    const lm = LEG_MODE[type];
+    const lm = LEG_MODE[this.c.ai || type];
     if (src && lm !== undefined && !(this.model.userData.clips || []).length) {
-      const R = legRigFor(src, !!this.c.faceX, lm, type);
+      const R = legRigFor(src, !!this.c.faceX, lm, this.c.ai || type);
       this.legU = { uLeg: { value: new THREE.Vector4(0, 0, 0, 0) }, uR1: { value: new THREE.Vector4(R.legTop, R.blend, R.pf, R.pb) }, uR2: { value: new THREE.Vector4(R.fMid, R.lMid, R.py, R.lw) }, uR3: { value: new THREE.Vector4(R.fi === 0 ? 1 : 0, lm, R.fmn, R.flen) }, uR4: { value: new THREE.Vector4(R.reach0, R.minY, 0, 0) } };
       for (const m of this.mats) legMaterial(m, this.legU);
       this.legPh = Math.random() * 6; this.legAmp = 0;
@@ -881,6 +891,7 @@ export class Enemy {
   }
   damage(amount, from, knock = 0, opts = {}) {
     if (this.dead) return 0;
+    if (this.shielded) { this.g.fx.burst(this.pos.x, this.pos.y + 1.6, this.pos.z, 6, 'spark'); sfx.stone(); return 0; }
     let dmg = amount;
     if (this.vulnerable > 0) dmg *= 1.5;
     dmg = Math.round(dmg);
@@ -909,6 +920,7 @@ export class Enemy {
     const g = this.g, P = g.player.pos, c = this.c, fx = g.fx;
     this.atk = kind; this.state = 'windup'; this.hitDone = false;
     const yaw = Math.atan2(P.x - this.pos.x, P.z - this.pos.z); this.yaw = yaw;
+    if (c.start && c.start(this, kind)) return;
     const m = this.alpha ? 1.25 : 1;
     const self = this;
     switch (kind) {
@@ -933,6 +945,7 @@ export class Enemy {
   strike() {
     const g = this.g, c = this.c, m = this.alpha ? 1.25 : 1, dm = (k) => c.dmg[k] * m * g.mode.enemyDmg;
     this.tele = null;
+    if (c.strike && c.strike(this)) return;
     switch (this.atk) {
       case 'bite': {
         const P = g.player.pos, d = Math.hypot(P.x - this.pos.x, P.z - this.pos.z);
@@ -967,7 +980,8 @@ export class Enemy {
   }
   chooseAttack(d) {
     const A = this.c.attacks, r = this.r;
-    switch (this.type) {
+    if (this.c.choose) return this.c.choose(this, d);
+    switch (this.c.ai || this.type) {
       case 'wolf': return d < r + 1.4 ? 'bite' : null;
       case 'boar': if (d > 4 && d < 11 && this.cd <= 0) return 'charge'; return d < r + 1.3 ? 'bite' : null;
       case 'croc': if (d < 6 && this.cd <= 0) return 'lunge'; return d < r + 1.4 ? 'bite' : null;
@@ -985,7 +999,9 @@ export class Enemy {
     if (this.slow > 0) this.slow -= dt;
     this.recentDmg = Math.max(0, this.recentDmg - dt * 12);
     if (this.dead) { this.deadT += dt; this.visual(dt); return; }
+    if (c.static) { this.pos.x = this.origin.x; this.pos.z = this.origin.z; c.tick?.(this, dt); this.visual(dt); return; }
     this.cd -= dt;
+    if (c.tick && c.tick(this, dt)) { this.after(); this.visual(dt); return; }
     // 넉백
     if (this.kv.lengthSq() > 0.01) { this.pos.x += this.kv.x * dt; this.pos.z += this.kv.z * dt; this.kv.multiplyScalar(Math.max(0, 1 - dt * 8)); }
     const dx = P.x - this.pos.x, dz = P.z - this.pos.z, d = Math.hypot(dx, dz);
@@ -1266,7 +1282,7 @@ export class Enemy {
       b.position.y = -Math.max(0, this.deadT - 2.5) * 0.6 + (c.fly ? -this.alt : 0) + k * this.r * 0.4;
     }
     const f = this.flash > 0 ? 1 : 0, v = this.vulnerable > 0 ? 0.35 + 0.25 * Math.sin(this.ph * 20) : 0;
-    for (const m of this.mats) { if (!m.emissive) continue; if (f) { m.emissive.setRGB(0.9, 0.15, 0.1); m.emissiveIntensity = 1; } else if (v > 0) { m.emissive.setRGB(1, 0.8, 0.2); m.emissiveIntensity = v; } else { m.emissiveIntensity = 0; } }
+    for (const m of this.mats) { if (!m.emissive) continue; if (f) { m.emissive.setRGB(0.9, 0.15, 0.1); m.emissiveIntensity = 1; } else if (v > 0) { m.emissive.setRGB(1, 0.8, 0.2); m.emissiveIntensity = v; } else if (m.userData.glow) { m.emissive.copy(m.userData.glow); m.emissiveIntensity = m.userData.glowK * (0.85 + 0.15 * Math.sin(this.ph * 2)); } else { m.emissiveIntensity = 0; } }
   }
   dispose() {
     this.g.scene.remove(this.root);

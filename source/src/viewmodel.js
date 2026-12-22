@@ -199,8 +199,8 @@ export class ViewModel {
       const x = new THREE.Vector3().crossVectors(v, z); hand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, v, z));
       const pe = new THREE.Vector3(A.side * 0.037, -0.004, 0.072).multiplyScalar(HS).applyQuaternion(hand.quaternion); hand.position.copy(A.W0).sub(pe); return v; };
     const toArm = (d, eul) => new THREE.Vector3(...d).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...eul)).invert()).toArray();
-    if (k !== this.item) {
-      this.item = k; this.eq = 1; const h = this.R.userData.hold, hand = this.R.userData.hand; h.clear();
+    if (player.item !== this.itemId) {
+      this.itemId = player.item; this.item = k; this.eq = 1; const h = this.R.userData.hold, hand = this.R.userData.hand; h.clear();
       // 손 축(=손잡이) 방향, 쥐는 위치(아래에서부터 비율), 머리를 향할 방향
       const C = {
         fist: { dir: [-1, 0.3, -0.25] },

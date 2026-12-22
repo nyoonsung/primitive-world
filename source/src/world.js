@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ATM } from './atmos.js';
 import { needleTex, leafTex, bushTex, groundAtlas } from './tex2.js';
-import { H, zoneAt, fbm, srand, rnd, clamp, lerp, smooth, ISLAND_R, VOLC, PEAK } from './util.js';
+import { H, zoneAt, fbm, srand, rnd, clamp, lerp, smooth, ISLAND_R, VOLC, PEAK, AB } from './util.js';
 
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -57,24 +57,25 @@ function detailTexture() {
 function smoothstep01(e0, e1, x) { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
 // 카메라 페이드: 카메라 바로 앞이나 카메라~플레이어 사이를 가리는 나무를 디더링으로 비운다
 export const FOCUS = { value: new THREE.Vector3(0, 0, -6) }; // 뷰 공간의 플레이어 위치
+export const FADEK = { value: 1 };   // 1인칭에선 카메라 바로 앞만 비운다 (잎이 점무늬로 화면을 덮지 않게)
 const FADE_GLSL = (near, far) => `{
-  vec3 vp = -vViewPosition; float fd = smoothstep(${near}, ${far}, length(vViewPosition));
+  vec3 vp = -vViewPosition; float fd = smoothstep(${near} * uFadeK, ${far} * uFadeK, length(vViewPosition));
   vec3 fq = uFocus; float t = dot(vp, fq) / max(dot(fq, fq), 0.001);
-  if (t > 0.05 && t < 0.97) { float lat = length(vp - fq * t); fd = min(fd, smoothstep(0.3, 0.85, lat)); }
+  if (uFadeK > 0.9 && t > 0.05 && t < 0.97) { float lat = length(vp - fq * t); fd = min(fd, smoothstep(0.3, 0.85, lat)); }
   vec2 bq = mod(floor(gl_FragCoord.xy), 4.0); int bi = int(bq.x) + int(bq.y) * 4;
   float bay[16] = float[16](0.0,8.0,2.0,10.0,12.0,4.0,14.0,6.0,3.0,11.0,1.0,9.0,15.0,7.0,13.0,5.0);
   float dth = (bay[bi] + 0.5) / 16.0;
   if (dth > fd) discard; }`;
-function camFadeFrag(sh, near, far) {
-  sh.uniforms.uFocus = FOCUS;
-  sh.fragmentShader = 'uniform vec3 uFocus;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FADE_GLSL(near, far));
+export function camFadeFrag(sh, near, far) {
+  sh.uniforms.uFocus = FOCUS; sh.uniforms.uFadeK = FADEK;
+  sh.fragmentShader = 'uniform vec3 uFocus; uniform float uFadeK;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FADE_GLSL(near, far));
 }
 
 // ---------- 인스턴스 컬링 + LOD (대형 게임식): 화면 밖·안개 너머는 그리지 않고, 먼 나무는 단순한 모델로
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _m4 = new THREE.Matrix4();
 // 인스턴스 버퍼는 앞쪽 count 개만 GPU 로 보낸다 (전체 배열을 매번 올리면 버스가 막힌다)
 function upl(attr, count) { if (attr.clearUpdateRanges) { attr.clearUpdateRanges(); attr.addUpdateRange(0, Math.max(1, count) * attr.itemSize); } attr.needsUpdate = true; }
-class InstCuller {
+export class InstCuller {
   constructor(im, opt = {}) {
     this.im = im; this.n = im.count; this.far = opt.far || 1e9; this.lodDist = opt.lodDist || 0; this.lod = opt.lod || null; this.lod2 = opt.lod2 || null; this.lod2Dist = opt.lod2Dist || 1e9; this.shadowDist = opt.shadowDist || 0;
     this.M = new Float32Array(im.instanceMatrix.array.subarray(0, this.n * 16));
@@ -134,7 +135,7 @@ function cardTree(kind, detail) {
   const v3 = new THREE.Vector3(), n3 = new THREE.Vector3();
   const vert = (p, u, v, ao) => {
     pos.push(p.x, p.y, p.z); uv.push(u, v);
-    n3.copy(p).sub(C); n3.y *= 0.6; n3.normalize(); n3.y += 0.35; n3.normalize(); nor.push(n3.x, n3.y, n3.z);
+    n3.copy(p).sub(C); n3.y *= 0.6; n3.normalize(); n3.y += kind === 'pine' ? 0.6 : 0.85; n3.normalize(); nor.push(n3.x, n3.y, n3.z);
     col.push(ao, ao, ao);
   };
   const card = (base, dir, side, L, W, u0, u1, ao0, ao1) => {
@@ -165,7 +166,7 @@ function cardTree(kind, detail) {
     }
     // 꼭대기 순
     for (const a of [0, 1.57]) { const side = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); card(new THREE.Vector3(0, 5.2, 0), UP, side, 1.4, 0.7, 0.01, 0.93, 0.8, 1.1); }
-    for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(0.85 - i * 0.25, 1.8, 6, 1, true).toNonIndexed(); g.translate(0, 2.0 + i * 1.35, 0); core(g, 0.4); }
+    for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(0.85 - i * 0.25, 1.8, 6, 1, true).toNonIndexed(); g.translate(0, 2.0 + i * 1.35, 0); core(g, 0.72); }
   } else {
     const n = detail ? 46 : 20;
     for (let i = 0; i < n; i++) {
@@ -178,11 +179,11 @@ function cardTree(kind, detail) {
       const side = new THREE.Vector3().crossVectors(nrm, Math.abs(nrm.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize();
       const up = new THREE.Vector3().crossVectors(side, nrm).normalize();
       const base = p.clone().addScaledVector(up, -s / 2);
-      const ao = 0.6 + Math.max(0, d.y) * 0.35 + 0.15;
+      const ao = 0.85 + Math.max(0, d.y) * 0.25;
       card(base, up, side, s, s, 0.0, 0.86, ao * 0.85, ao);
     }
     const blobs = [[0, 3.6, 0, 0.95], [0.7, 3.3, 0.3, 0.6], [-0.65, 3.4, 0.4, 0.65], [0.1, 4.1, -0.4, 0.6]];
-    for (const [x, y, z, rad] of blobs) { const g = new THREE.IcosahedronGeometry(rad, 0).toNonIndexed(); g.translate(x, y, z); core(g, 0.5); }
+    for (const [x, y, z, rad] of blobs) { const g = new THREE.IcosahedronGeometry(rad, 0).toNonIndexed(); g.translate(x, y, z); core(g, 0.95); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -630,7 +631,7 @@ export class World {
       tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr3';
       const lmat = new THREE.MeshLambertMaterial({ vertexColors: true });
       lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite';
-      this.setTerrainLite = (on) => { for (const t of this.terrain.children) t.material = on ? lmat : tmat; };
+      this.setTerrainLite = (on) => { this.terrMat = on ? lmat : tmat; for (const t of this.terrain.children) t.material = this.terrMat; if (this.abyssTerrain) for (const t of this.abyssTerrain) t.material = this.terrMat; };
     }
     // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
     this.terrain = new THREE.Group(); this.terrain.name = 'terrain';
@@ -904,7 +905,7 @@ export class World {
     const oreRockGeo = makeOreRock();
     const gems = []; for (let i = 0; i < 6; i++) { const g = new THREE.OctahedronGeometry(0.22 + (i % 3) * 0.06, 0); g.scale(0.7, 1.6, 0.7); const a = i * 1.05; g.rotateZ(Math.cos(a) * 0.5); g.translate(Math.cos(a) * 0.62, 0.55 + (i % 2) * 0.2, Math.sin(a) * 0.62); gems.push(g.index ? g.toNonIndexed() : g); }
     const gemGeo = makeNuggets();
-    const clayGeo = jitter(new THREE.SphereGeometry(0.8, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0.2, 31); clayGeo.scale(1.3, 0.5, 1.1);
+    const clayGeo = jitter(new THREE.SphereGeometry(0.8, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2), 0.2, 31); clayGeo.scale(1.3, 0.5, 1.1);
     const mushParts = []; for (let i = 0; i < 4; i++) { const st = new THREE.CylinderGeometry(0.05, 0.07, 0.3, 6); st.translate(Math.cos(i * 1.6) * 0.3, 0.15, Math.sin(i * 1.6) * 0.3); const cap = new THREE.SphereGeometry(0.17, 8, 5, 0, 6.3, 0, 1.6); cap.translate(Math.cos(i * 1.6) * 0.3, 0.3, Math.sin(i * 1.6) * 0.3); mushParts.push(st.toNonIndexed(), cap.toNonIndexed()); }
     const mushGeo = mergeGeometries(mushParts.map(g => { g.deleteAttribute('uv'); return g; }));
     const nestGeo = new THREE.TorusGeometry(0.45, 0.18, 6, 12); nestGeo.rotateX(Math.PI / 2); nestGeo.translate(0, 0.15, 0);
@@ -920,7 +921,8 @@ export class World {
     this.im.oreRock = new THREE.InstancedMesh(oreRockGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff }), 200);
     this.im.oreRock.geometry.setAttribute('aOre', new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3)); oreVeins(this.im.oreRock.material);
     this.im.oreGem = new THREE.InstancedMesh(gemGeo, std({ color: 0xffffff, roughness: 0.3, metalness: 0.6, flatShading: true, emissive: 0x201810, envMapIntensity: 1.4 }), 200);
-    this.im.clay = new THREE.InstancedMesh(clayGeo, std({ color: 0xa8603c, roughness: 0.8 }), 40);
+    { const p = clayGeo.attributes.position, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = fbm(x * 2.4 + 7, z * 2.4), cr = Math.abs(fbm(x * 5, z * 5 + y * 4)) < 0.07 ? 0.5 : 1; p.setXYZ(i, x * (1 + n * 0.3), y * (1 + n * 0.5), z * (1 + n * 0.3)); const k = (0.62 + y * 0.6 + n * 0.25) * cr; c[i * 3] = k; c[i * 3 + 1] = k * 0.95; c[i * 3 + 2] = k * 0.92; } clayGeo.setAttribute('color', new THREE.BufferAttribute(c, 3)); clayGeo.computeVertexNormals(); }
+    this.im.clay = new THREE.InstancedMesh(clayGeo, std({ color: 0x9a6248, roughness: 0.95, vertexColors: true, flatShading: true }), 40);
     this.im.mush = new THREE.InstancedMesh(mushGeo, std({ color: 0xd04a30, roughness: 0.6, emissive: 0x200800 }), 60);
     this.im.nest = new THREE.InstancedMesh(nestGeo, std({ color: 0x8a6a40, roughness: 1 }), 40);
     for (const k of ['oreRock', 'oreGem', 'clay', 'mush', 'nest']) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'mush'; m.receiveShadow = true; this.scene.add(m); }
@@ -996,6 +998,7 @@ export class World {
     this.im.herb.setMatrixAt(n.idx, alive ? M4 : ZERO); this.im.herb.instanceMatrix.needsUpdate = true;
   }
   setGen(n, alive) {
+    if (n.show) { n.show(alive && n.charges > 0); return; }   // 심연 자원
     const sc = n.s * (n.gen === 'ore' ? 0.6 + 0.4 * n.charges / n.max : 1);
     M4.compose(V.set(n.x, n.y - 0.05, n.z), Q.setFromAxisAngle(UP, n.rot), S.setScalar(sc));
     const show = alive && n.charges > 0;
@@ -1059,6 +1062,7 @@ export class World {
       const dx = p.x - o.x, dz = p.z - o.z, d2 = dx * dx + dz * dz, rr = r + o.r;
       if (d2 < rr * rr && d2 > 1e-6) { const d = Math.sqrt(d2), k = (rr - d) / d; p.x += dx * k; p.z += dz * k; }
     });
+    if (p.x > 700) { const ax = p.x - AB.x, az = p.z - AB.z, ad = Math.hypot(ax, az); if (ad > AB.R - 5) { const k = (AB.R - 5) / ad; p.x = AB.x + ax * k; p.z = AB.z + az * k; } return; }
     const rd = Math.hypot(p.x, p.z);
     if (rd > ISLAND_R - 6) { const k = (ISLAND_R - 6) / rd; p.x *= k; p.z *= k; }
   }
@@ -1184,7 +1188,7 @@ export class World {
       let sd = (cx * 73856093 ^ cz * 19349663) >>> 0 || 1; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
       const g = [], gc = [], f = [], fc = [], fcell = [], c = new THREE.Color();
       for (let i = 0; i < (self.q.low ? 130 : 220); i++) {
-        const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z);
+        const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z); if (x > 700) continue;   // 심연엔 햇빛 풀이 자라지 않는다
         const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.15, camp: 0.6 }[zn] || 0.4;
         if (x * x + z * z < 42) continue;   // 모닥불 둘레 마당만 비워 둔다
         if (r() > dens) continue;

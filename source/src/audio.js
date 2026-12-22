@@ -55,6 +55,7 @@ function noise(dur, freq, q, vol = 0.3, type = 'bandpass', delay = 0, f1) {
 }
 
 export const sfx = {
+  drip: () => { const f = 900 + Math.random() * 900; tone('sine', f, f * 0.55, 0.16, 0.05); tone('sine', f * 0.98, f * 0.5, 0.3, 0.02, 0.16); },
   swing: () => noise(0.18, 900, 1.2, 0.22, 'bandpass', 0, 2600),
   hit: () => { tone('square', 160, 60, 0.12, 0.25); noise(0.1, 600, 1, 0.3); },
   heavy: () => { tone('sawtooth', 110, 40, 0.25, 0.3); noise(0.2, 300, 0.8, 0.4); },

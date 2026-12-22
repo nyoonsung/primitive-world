@@ -8,17 +8,18 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, ZONE_COLD, ISLAND_R, VOLC, PEAK } from './util.js';
+import { AB, AZONES, isAbyss, H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, ZONE_COLD, ISLAND_R, VOLC, PEAK } from './util.js';
 import { initAudio, sfx, setAmbience, setMuted, muted, setVolume, volume } from './audio.js';
 import { ViewModel } from './viewmodel.js';
 import { FX } from './fx.js';
-import { World, FOCUS, TNEAR } from './world.js';
+import { World, FOCUS, TNEAR, FADEK } from './world.js';
 import { setAnims } from './actors.js';
 import { Ambient } from './ambient.js';
 import { Post } from './post.js';
 import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM, buildLODs } from './actors.js';
 import { Builds, PIECES, PLACE, BUILD_SLOTS, MAT_NAME, S as CELL } from './build.js';
 import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFFHANDS, ARMORS, STATIONS, RECIPES, RECIPE_CATS } from './items.js';
+import Abyss, { POP as APOP } from './abyss.js';
 import { QUESTS, ACTS, BEACON_COST, CANOE_COST } from './quests.js';
 import * as Cloud from './cloud.js';
 import { Pet, PETS, PET_FOOD } from './pets.js';
@@ -122,7 +123,7 @@ const keys = {}; const mouse = { l: false, r: false, dx: 0, dy: 0 };
 let camYaw = Math.PI, camPitch = 0.28, locked = false;
 const pressed = new Set();
 addEventListener('keydown', (e) => {
-  if (e.code === 'Tab') e.preventDefault();
+  if (e.code === 'Tab' || e.code === 'F3') e.preventDefault();
   if (!keys[e.code]) pressed.add(e.code);
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
@@ -241,6 +242,8 @@ function setupWorld() {
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
     player: () => player, openSheet: (html, m) => { G.modal = m || 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); const c = $('closeM'); if (c) c.onclick = closeModal; } });
   Sea.init(G, { scene, fx, sfx, world, player: () => player, toast: (...a) => toast(...a), groundAt: (x, z) => builds.groundAt(x, z, 99), onWin: () => { checkQuest(); startEnding(); } });
+  Abyss.init(G, { scene, world, renderer, camera, fx, low: quality.low, pixU: { value: 600 }, spawn, populate: () => populate(false), toast: (...a) => toast(...a), addItem: (k, n, s) => addItem(k, n, s), renderInv: () => renderInv(), save: () => writeSave(), costText, look: (y) => { camYaw = y; camPitch = 0.1; if (player) player.yaw = y; camPos.copy(player.pos).add(new THREE.Vector3(0, 4, 4)); },
+    openSheet: (html) => { G.modal = 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); $('closeM').onclick = closeModal; } });
   G.ambient = new Ambient(scene, world.time.u);
   // 바닥을 깐 곳엔 풀이 뚫고 올라오지 않게
   world.grassBlock = (x, z) => { const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL); return builds.pieces.has(`c:${cx}:${cz}:0`) || builds.pieces.has(`r:${cx}:${cz}:0`); };
@@ -365,14 +368,15 @@ function renderFrame() {
   fpsMeter();
   if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
   fpHead();
-  if (world) { world.bakeSky(renderer); world.cull(camera); cullActors(); }
+  if (world) { if (!G.under) world.bakeSky(renderer); world.cull(camera); cullActors(); }
   // 그림자 지도는 매 프레임 다시 그리지 않는다 (PC 2프레임, 터치 3프레임마다) — 그림자 패스가 나무 수만 그루를 한 번 더 그리기 때문
   if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % PR().shEvery === 0; }
   if (G.ambient && G.player) {
     const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
-    if (!quality.low || quality.mid) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
+    if ((!quality.low || quality.mid) && !G.under) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
   }
   dynRes();
+  FADEK.value = fpMode ? 0.3 : 1;
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
   const usePost = world && (SET.post === 'on' || (SET.post === 'auto' && PR().post > 0 && (!quality.low || quality.mid) && !quality.noPost));
@@ -384,8 +388,8 @@ function renderFrame() {
     post.render(scene, camera, {
       sunWorld: moonUp ? world.skyU.moonDir.value : world.skyU.sunDir.value,
       sunCol: moonUp ? new THREE.Color(0.35, 0.45, 0.7) : world.sun.color,
-      exposure: renderer.toneMappingExposure, shaft: moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: 0.22 + night * 0.12, time: performance.now() / 1000,
-      flare: PR().post < 2 ? 0 : moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: PR().post < 2 ? 0 : 0.16 + night * 0.28, golden, night, ca: PR().post < 2 ? 0 : 0.012, lite: PR().post < 2, sharp: SET.sharp ? 0.35 + (1 - DR.scale) * 0.9 : 0,
+      exposure: renderer.toneMappingExposure, shaft: G.under ? 0 : moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: G.under ? 0.42 : 0.22 + night * 0.12, time: performance.now() / 1000,
+      flare: PR().post < 2 || G.under ? 0 : moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: PR().post < 2 ? 0 : 0.16 + night * 0.28, golden, night, ca: PR().post < 2 ? 0 : 0.012, lite: PR().post < 2, sharp: SET.sharp ? 0.35 + (1 - DR.scale) * 0.9 : 0,
     });
   } else {
     if (renderer.toneMapping !== THREE.ACESFilmicToneMapping) renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -401,7 +405,7 @@ function resetRun() {
   Sea.reset();
   for (const e of G.enemies) e.dispose(); G.enemies = [];
   for (const p of G.pets || []) p.dispose(); G.pets = [];
-  Ev.clear();
+  Ev.clear(); Abyss.onReset(); G.under = false;
   for (const it of G.items) scene.remove(it.mesh); G.items = [];
   for (const p of G.projs) scene.remove(p.mesh); G.projs = [];
   for (const sp of [...builds.pieces.values()]) builds.removePiece(sp);
@@ -440,6 +444,7 @@ function startGame(charId, save) {
   if (save && save.pos) player.pos.set(save.pos[0], save.pos[1], save.pos[2]);
   player.setWeapon(G.tools[G.weaponPref] ? G.weaponPref : 'fist'); if (G.armor) player.setArmor(G.armor);
   populate(true);
+  Abyss.onLoad();
   G.state = 'play'; G.modal = null;
   for (const p of titleDisplay) p.root.visible = false;
   $('title').classList.add('hide'); $('hud').classList.remove('hide'); $('cross').classList.remove('hide');
@@ -493,10 +498,10 @@ const BOSSES = {
   eagleQueen: { type: 'eagle', title: '독수리 여왕', at: () => [world.peak.x, world.peak.z], hpMul: 5, scale: 1.6, drops: { eagle_plume: 2, feather: 8 }, tint: 0xe8c070 },
 };
 function randomIn(zone, water) {
-  const Z = ZONES[zone];
+  const Z = ZONES[zone] || AZONES[zone];
   for (let i = 0; i < 60; i++) {
     const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * Z.r, x = Z.x + Math.cos(a) * r, z = Z.z + Math.sin(a) * r, h = H(x, z);
-    if (Math.hypot(x, z) > ISLAND_R - 10) continue;
+    if (isAbyss(x) ? Math.hypot(x - AB.x, z - AB.z) > AB.R - 18 : Math.hypot(x, z) > ISLAND_R - 10) continue;
     if (water ? (h < -0.05 && h > -2.5) : h > 0.4) {
       if (player && Math.hypot(x - player.pos.x, z - player.pos.z) < 35) continue;
       return [x, z];
@@ -506,12 +511,13 @@ function randomIn(zone, water) {
 }
 function spawn(type, x, z, opts) { const e = new Enemy(G, type, x, z, opts); G.enemies.push(e); return e; }
 function populate(initial) {
-  for (const p of POP) {
+  for (const p of [...POP, ...APOP]) {
+    if (p.under && !isAbyss(player.pos.x)) continue;   // 심연의 짐승은 내려가 있을 때만 채운다
     if (p.minDay && G.day < p.minDay) continue;
     const have = G.enemies.filter(e => e.type === p.type && e.zoneTag === p.zone && !e.dead).length;
     const want = p.type === 'wolf' ? Math.min(p.n, 1 + Math.floor(G.day / 2)) : p.n;
     for (let i = have; i < want; i++) {
-      const pt = randomIn(p.zone, p.type === 'croc'); if (!pt) continue;
+      const pt = randomIn(p.zone, p.type === 'croc' || p.type === 'palecroc'); if (!pt) continue;
       const e = spawn(p.type, pt[0], pt[1]); e.zoneTag = p.zone;
     }
   }
@@ -580,9 +586,10 @@ G.onEnemyKilled = (e) => {
   sfx.heavy();
   G.stats.kills[e.type] = (G.stats.kills[e.type] || 0) + 1;
   if (e.bossId) { G.stats.kills[e.bossId] = (G.stats.kills[e.bossId] || 0) + 1; G.bossDead[e.bossId] = G.day; toast(`${e.name}이(가) 쓰러졌다!`, 'big good'); sfx.level(); }
+  Abyss.onKill(e);
   if (e === G.alpha) { victory('alpha'); }
   // 전리품
-  const drops = e.bossId ? Object.assign({}, e.c.drops, BOSSES[e.bossId].drops) : e.c.drops || {};
+  const drops = e.bossId ? Object.assign({}, e.c.drops, BOSSES[e.bossId]?.drops) : e.c.drops || {};
   let i = 0;
   for (const k in drops) {
     let n = drops[k]; if (e.alpha && !e.bossId) n *= 2;
@@ -612,7 +619,7 @@ const itemMat = {
   fang: new THREE.MeshStandardMaterial({ color: 0xf6efe0, roughness: 0.4, emissive: 0x303020 }), claw: new THREE.MeshStandardMaterial({ color: 0xfff0d0, emissive: 0x806020 }),
 };
 const _gm = {};
-function genericMat(k) { return _gm[k] || (_gm[k] = new THREE.MeshStandardMaterial({ color: { bone: 0xeee4cc, feather: 0xf0e8d8, scale: 0x4a8a4a, eagle_plume: 0xe8b040, saber_fang: 0xfff4d8 }[k] || 0xd0c0a0, emissive: 0x302010, roughness: 0.5 })); }
+function genericMat(k) { return _gm[k] || (_gm[k] = new THREE.MeshStandardMaterial({ color: { bone: 0xeee4cc, feather: 0xf0e8d8, scale: 0x4a8a4a, glow_silk: 0x60ffc0, lumen: 0xffe060, moon_ore: 0xd8e8ff, abyss_heart: 0x30d8ff, eagle_plume: 0xe8b040, saber_fang: 0xfff4d8 }[k] || 0xd0c0a0, emissive: 0x302010, roughness: 0.5 })); }
 function dropItem(k, x, z, i) {
   const mesh = new THREE.Mesh(itemGeo[k] || itemGeo.fang, itemMat[k] || genericMat(k)); mesh.castShadow = true;
   const y = builds.groundAt(x, z, H(x, z) + 3);
@@ -658,8 +665,8 @@ function aimPoint() {
   for (let t = 3; t < best; t += 0.5) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (y < H(x, z)) { best = t; break; } }
   return o.clone().addScaledVector(d, best);
 }
-const AMMO_MUL = { arrow: 1, bronze_arrow: 1.4, iron_arrow: 2 };
-function bestArrow() { return ['iron_arrow', 'bronze_arrow', 'arrow'].find(k => G.inv[k] > 0); }
+const AMMO_MUL = { arrow: 1, bronze_arrow: 1.4, iron_arrow: 2, moon_arrow: 2.7 };
+function bestArrow() { return ['moon_arrow', 'iron_arrow', 'bronze_arrow', 'arrow'].find(k => G.inv[k] > 0); }
 function fireProjectile(kind, power) {
   const W = WEAPONS[player.weapon];
   const from = new THREE.Vector3(player.pos.x, player.pos.y + 1.5, player.pos.z);
@@ -667,7 +674,7 @@ function fireProjectile(kind, power) {
   from.add(right);
   const target = aimPoint();
   const dir = target.clone().sub(from).normalize();
-  const sp = kind !== 'stone' ? (player.item === 'longbow' ? 44 : 32) + 34 * power : 24 + 14 * power;
+  const sp = kind !== 'stone' ? (player.item === 'moon_bow' ? 52 : player.item === 'longbow' ? 44 : 32) + 34 * power : 24 + 14 * power;
   const mesh = new THREE.Mesh(kind !== 'stone' ? arrowGeo : pebbleGeo, kind !== 'stone' ? arrowMat : pebbleMat);
   mesh.position.copy(from); scene.add(mesh);
   const base = EQUIP[player.item].dmg * (kind === 'stone' ? 1 : AMMO_MUL[kind] || 1);
@@ -733,7 +740,7 @@ function meleeHit() {
 
 // ---------- 채집 / 상호작용
 // 채집량과 도구 등급 제한
-const ORE = { copper: 'copper_ore', tin: 'tin_ore', coal: 'coal', iron: 'iron_ore' };
+const ORE = { copper: 'copper_ore', tin: 'tin_ore', coal: 'coal', iron: 'iron_ore', moon: 'moon_ore', lumen: 'lumen' };
 const TIER_NAME = ['', '돌 곡괭이', '청동 곡괭이', '철 곡괭이'];
 function gatherYield(n) {
   const E = EQUIP[player.item] || EQUIP.fist, mine = E.mine || 0, chop = E.chop || 1;
@@ -747,14 +754,16 @@ function gatherYield(n) {
     case 'clay': return { clay: 2 };
     case 'mushroom': return { mushroom: 2 };
     case 'nest': return { feather: 3 };
+    case 'glowcap': return { glowcap: 2 };
+    case 'glowmoss': return { glow_silk: 1 + (E.base === 'sword' || E.base === 'dagger' ? 1 : 0) };
     default: if (ORE[n.type]) return mine >= n.tier ? { [ORE[n.type]]: 1 + (mine - n.tier >= 1 ? 1 : 0) } : null;
   }
 }
-const NODE_NAME = { tree: '나무 베기', stone: '돌 줍기', obsidian: '흑요석 캐기', fiber: '섬유 뜯기', berry: '열매 따기', herb: '약초 캐기', clay: '점토 파기', mushroom: '버섯 따기', nest: '둥지 뒤지기', copper: '구리 캐기', tin: '주석 캐기', coal: '석탄 캐기', iron: '철광석 캐기' };
+const NODE_NAME = { tree: '나무 베기', stone: '돌 줍기', obsidian: '흑요석 캐기', fiber: '섬유 뜯기', berry: '열매 따기', herb: '약초 캐기', clay: '점토 파기', mushroom: '버섯 따기', nest: '둥지 뒤지기', copper: '구리 캐기', tin: '주석 캐기', coal: '석탄 캐기', iron: '철광석 캐기', moon: '달은 캐기', lumen: '빛수정 캐기', glowcap: '빛버섯 따기', glowmoss: '빛이끼 걷기' };
 let interactTarget = null;
 function findInteract() {
   const P = player.pos;
-  { const ev = Ev.interact(P); if (ev) return ev; }
+  { const ev = Abyss.interact(P) || (G.under ? null : Ev.interact(P)); if (ev) return ev; }
   const B = G.beacon;
   if (B && Math.hypot(P.x - B.x, P.z - B.z) < 5) {
     if (B.hp <= 0) return { kind: 'beaconRebuild', label: '봉화대 다시 세우기 (나무10·돌8)' };
@@ -794,7 +803,7 @@ function interact() {
   switch (it.kind) {
     case 'node': {
       const ty = it.node.type; player.gatherT = 0; G.gatherNode = it.node;
-      player.gatherKind = ty === 'tree' ? 'chop' : /stone|rock|ore|copper|tin|iron|coal|obsidian|clay/.test(ty) ? 'dig' : 'pickup';
+      player.gatherKind = ty === 'tree' ? 'chop' : /stone|rock|ore|copper|tin|iron|coal|obsidian|clay|moon|lumen/.test(ty) ? 'dig' : 'pickup';
       player.gatherDur = player.gatherKind === 'chop' ? 0.75 : player.gatherKind === 'dig' ? 0.8 : 0.6; break; }
     case 'locked': toast(it.label, 'warn'); break;
     case 'none': break;
@@ -841,7 +850,7 @@ function finishGather() {
   world.harvest(n);
   for (const k in y) addItem(k, y[k]);
   if (n.type === 'fiber' && Math.random() < 0.3) addItem('seed', 1);
-  const kind = { tree: 'wood', fiber: 'leaf', berry: 'berry', herb: 'leaf', mushroom: 'berry', nest: 'wood', clay: 'dust' }[n.type] || 'stone';
+  const kind = { tree: 'wood', fiber: 'leaf', berry: 'berry', herb: 'leaf', mushroom: 'berry', nest: 'wood', clay: 'dust', glowcap: 'heal', glowmoss: 'heal' }[n.type] || 'stone';
   fx.burst(n.x, n.y + (n.type === 'tree' ? 1.5 : 0.5), n.z, 10, kind);
   (n.type === 'tree' ? sfx.chop : ORE[n.type] || n.type === 'stone' || n.type === 'obsidian' ? sfx.stone : sfx.pick)();
   if (n.type === 'tree') G.shakeTree = { n, t: 0 };
@@ -990,7 +999,7 @@ function nightSpawns(dt) {
     }
     return;
   }
-  if (G.night < 0.6) return;
+  if (G.night < 0.6 || G.under) return;
   G.nightSpawnT -= dt;
   if (G.nightSpawnT > 0) return;
   G.nightSpawnT = rand(18, 28);
@@ -1195,7 +1204,7 @@ function step(dt) {
   const nearFire = builds.fears().some(f => f.R > 5 && Math.hypot(P.x - f.x, P.z - f.z) < f.R);
   let wr;
   const zn = zoneAt(P.x, P.z);
-  if (zn !== 'camp' && zn !== 'meadow' && !G.stats.visited[zn]) { G.stats.visited[zn] = true; toast(`${ZONE_NAME[zn]}에 들어섰다`, zn === 'snow' || zn === 'volcano' ? 'warn' : ''); }
+  if (zn !== 'camp' && (zn !== 'meadow') && !G.stats.visited[zn]) { G.stats.visited[zn] = true; toast(`${ZONE_NAME[zn]}에 들어섰다`, zn === 'snow' || zn === 'volcano' ? 'warn' : ''); }
   const coldArmor = G.armors.fur_cloak ? 0.25 : G.armor ? ARMORS[G.armor].cold : 1;
   const m = coldArmor * (player.offhand === 'torch' ? 0.6 : 1) * (G.warmBuff > 0 ? 0.3 : 1);
   if (nearFire) wr = 6;
@@ -1206,13 +1215,14 @@ function step(dt) {
   const zc = ZONE_COLD[zn] || 0;
   if (!nearFire && !sheltered) wr -= zc > 0 ? zc * m * (0.6 + P.y / 40) : -zc ? 0 : 0;
   if (zc < 0) wr = Math.max(wr, 2);
+  if (G.under) wr = nearFire ? 6 : 1;   // 심연은 언제나 미지근하다
   if (inWater) wr -= 2;
   if (G.warmBuff > 0) G.warmBuff -= dt;
   // 용암
   const L = world.lava; if (Math.hypot(P.x - L.x, P.z - L.z) < L.r && P.y < L.y + 1.2 && alive) { G.lavaT -= dt; if (G.lavaT <= 0) { G.lavaT = 0.4; G.hurtPlayer(12, null, 0); fx.burst(P.x, P.y + 0.3, P.z, 8, 'spark'); } }
   if (!G.stats.foundLair && Math.hypot(P.x - world.lair.x, P.z - world.lair.z) < 16) { G.stats.foundLair = true; toast('늪 한가운데 돌섬. 물이 이상하게 고요하다…', 'warn'); }
   if (!G.stats.foundPeak && Math.hypot(P.x - world.peak.x, P.z - world.peak.z) < 18) { G.stats.foundPeak = true; toast('설산 정상. 거대한 둥지가 있다.', 'warn'); }
-  if (!nearFire && !sheltered) wr += Ev.warmAdj(true);
+  if (!nearFire && !sheltered && !G.under) wr += Ev.warmAdj(true);
   G.warm = clamp(G.warm + wr * dt, 0, 100);
   if (alive) {
     if (G.hunger <= 0) G.hp -= 1.2 * dt;
@@ -1231,6 +1241,7 @@ function step(dt) {
   if (player.offhand === 'torch') { const t = TORCH_L; t.x = P.x + Math.sin(player.root.rotation.y) * 0.4; t.y = P.y + 2.1; t.z = P.z + Math.cos(player.root.rotation.y) * 0.4; t.i = (6 + G.night * 22) * (OFFHANDS[player.offItem]?.light || 1); builds.extra.push(t); }
   if (world.volcLight && Math.hypot(world.volcLight.x - P.x, world.volcLight.z - P.z) < 90) builds.extra.push(world.volcLight);
 
+  Abyss.step(dt);
   // --- 월드
   world.updateNodes(dt);
   if (G.shakeTree) { G.shakeTree.t += dt; world.shakeTree(G.shakeTree.n, G.shakeTree.t); if (G.shakeTree.t > 0.4) G.shakeTree = null; }
@@ -1256,6 +1267,7 @@ function step(dt) {
   // 적
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
+    if (isAbyss(e.pos.x) !== isAbyss(P.x) && !e.dead) continue;   // 다른 세계의 짐승은 멈춰 둔다
     e.update(dt);
     if ((e.dead && e.deadT > 4) || e.remove) { e.dispose(); G.enemies.splice(i, 1); if (G.boss === e) G.boss = null; }
   }
@@ -1417,6 +1429,8 @@ function checkQuest() {
   }
 }
 function questTarget() {
+  const at = Abyss.target(); if (G.under) return at;
+  if (at && G.trackAbyss) return at;
   const q = QUESTS[G.quest]; if (!q || !q.target) return null;
   const T = { den: [world.den, '곰 굴'], summit: [world.summit, '언덕 정상'], lair: [world.lair, '늪의 돌섬'], peak: [world.peak, '설산 정상'], dock: [world.dock, '해변 선착장'], mine: [world.mine, '광산 협곡'], snow: [{ x: -10, z: -125 }, '북쪽 설산'], volcano: [VOLC, '화산'], swamp: [{ x: -50, z: 30 }, '늪지'] }[q.target];
   return T ? { x: T[0].x, z: T[0].z, name: T[1] } : null;
@@ -1647,7 +1661,8 @@ function renderHotbar() {
 function renderQuest() {
   const q = QUESTS[G.quest]; if (!q) return;
   const steps = q.steps.map(s => { const v = Math.min(s.n, s.v(G) || 0); const d = v >= s.n; return `<div style="opacity:${d ? 0.55 : 1}">${d ? '✔' : '◻'} ${esc(s.t)}${s.n > 1 ? ` <b>${v}/${s.n}</b>` : ''}</div>`; }).join('');
-  $('obj').innerHTML = `<b>${ACTS[q.act]} · ${G.quest + 1}/${QUESTS.length}</b><div style="font-weight:700;margin-bottom:2px">${esc(q.title)}</div><div class="qsteps">${steps}</div>`;
+  const aq = Abyss.current(), side = aq ? `<div class="side"><b>심연 · ${Abyss.st().stage + 1}/${Abyss.CHAIN.length}</b><div style="font-weight:700;margin-bottom:2px">${esc(aq.title)}</div><div class="qsteps">${aq.steps.map(s => { const v = Math.min(s.n, s.v() || 0), d = v >= s.n; return `<div style="opacity:${d ? 0.55 : 1}">${d ? '✔' : '◻'} ${esc(s.t)}${s.n > 1 ? ` <b>${v}/${s.n}</b>` : ''}</div>`; }).join('')}</div></div>` : '';
+  $('obj').innerHTML = `<b>${ACTS[q.act]} · ${G.quest + 1}/${QUESTS.length}</b><div style="font-weight:700;margin-bottom:2px">${esc(q.title)}</div><div class="qsteps">${steps}</div>${side}`;
 }
 // 지도: 섬 전체 배경 (1px = 1m)
 const mini = $('mini'), mctx = mini.getContext('2d');
@@ -1665,22 +1680,29 @@ function buildMapBg() {
   }
   x.putImageData(img, 0, 0); mapBg = c;
 }
+let mapAb = null;
+function buildMapAb() {
+  const N = 240, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d'), img = x.createImageData(N, N), CC = { glowwood: [30, 120, 110], crystal: [70, 80, 160], starlake: [30, 100, 120], temple: [90, 100, 130], abyss_gate: [90, 130, 140] };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const wx = AB.x + i - 120, wz = AB.z + j - 120, h = H(wx, wz), o = (j * N + i) * 4, w = h > 13, c3 = h < 0 ? [40, 200, 220] : w ? [14, 18, 32] : CC[zoneAt(wx, wz)], k = h > 0 && !w ? 0.75 + h * 0.05 : 1; for (let q = 0; q < 3; q++) img.data[o + q] = c3[q] * k; img.data[o + 3] = 255; }
+  x.putImageData(img, 0, 0); mapAb = c;
+}
 function mapPOI() {
-  return [[world.den.x, world.den.z, '#e8dcc0', '곰 굴'], [world.summit.x, world.summit.z, '#ff8a3d', '봉화 터'], [world.lair.x, world.lair.z, '#6ad06a', '악어왕'], [world.peak.x, world.peak.z, '#f0d080', '여왕 둥지'], [world.dock.x, world.dock.z, '#7ac8ff', '선착장'], [world.mine.x, world.mine.z, '#d89a60', '광산'], [VOLC.x, VOLC.z, '#ff4020', '화산']];
+  if (G.under) return [[AZONES.abyss_gate.x, AZONES.abyss_gate.z + 4, '#c8e4ff', '섬으로'], [AZONES.temple.x, AZONES.temple.z, '#60e8ff', '잠긴 신전']];
+  return [[world.den.x, world.den.z, '#e8dcc0', '곰 굴'], [world.summit.x, world.summit.z, '#ff8a3d', '봉화 터'], [world.lair.x, world.lair.z, '#6ad06a', '악어왕'], [world.peak.x, world.peak.z, '#f0d080', '여왕 둥지'], [world.dock.x, world.dock.z, '#7ac8ff', '선착장'], [Abyss.GATE.x, Abyss.GATE.z, Abyss.st().open ? '#60e8ff' : 'rgba(0,0,0,0)', Abyss.st().open ? '심연 입구' : ''], [world.mine.x, world.mine.z, '#d89a60', '광산'], [VOLC.x, VOLC.z, '#ff4020', '화산']];
 }
 function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
   const X = (x) => W / 2 + (x - cx) * scale, Z = (z) => Hh / 2 + (z - cz) * scale;
-  ctx.drawImage(mapBg, X(-200), Z(-200), 400 * scale, 400 * scale);
+  if (G.under) { if (!mapAb) buildMapAb(); ctx.drawImage(mapAb, X(AB.x - 120), Z(AB.z - 120), 240 * scale, 240 * scale); } else ctx.drawImage(mapBg, X(-200), Z(-200), 400 * scale, 400 * scale);
   ctx.fillStyle = '#d8b080';
   for (const sp of builds.pieces.values()) if (sp.kind === 'floor' || sp.kind === 'ramp') ctx.fillRect(X(sp.cx * CELL), Z(sp.cz * CELL), Math.max(2, CELL * scale), Math.max(2, CELL * scale));
   for (const pl of builds.places) { ctx.fillStyle = pl.kind === 'fire' ? (pl.lit ? '#ffa040' : '#6a5040') : pl.kind === 'bed' ? '#7ac8ff' : pl.kind === 'totem' ? '#80e0ff' : pl.kind === 'beacon' ? '#ff6020' : '#c8a070'; ctx.beginPath(); ctx.arc(X(pl.x), Z(pl.z), full ? 4 : 2.6, 0, 7); ctx.fill(); }
   ctx.font = '600 12px Pretendard, Noto Sans KR'; ctx.textAlign = 'center';
   for (const [x, z, c, n] of mapPOI()) { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(x), Z(z), full ? 7 : 4, 0, 7); ctx.stroke(); if (full) { ctx.fillStyle = '#fff'; ctx.fillText(n, X(x), Z(z) - 11); } }
-  Ev.drawMap(ctx, X, Z, full);
+  if (!G.under) Ev.drawMap(ctx, X, Z, full);
   const t = questTarget(); if (t) { ctx.fillStyle = '#ffb060'; ctx.save(); ctx.translate(X(t.x), Z(t.z)); ctx.rotate(Math.PI / 4); ctx.fillRect(-4, -4, 8, 8); ctx.restore(); }
   for (const e of G.enemies) {
     if (e.dead || (!full && Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) > 60)) continue;
-    if (full && !e.isBoss) continue;
+    if (full && (!e.isBoss || isAbyss(e.pos.x) !== !!G.under)) continue;
     ctx.fillStyle = e.c.passive ? '#ffffff' : e.isBoss ? '#ff3020' : '#ff7060';
     ctx.beginPath(); ctx.arc(X(e.pos.x), Z(e.pos.z), e.isBoss ? 3.5 : 1.8, 0, 7); ctx.fill();
   }
@@ -1691,7 +1713,7 @@ function drawMapLayer(ctx, cx, cz, scale, W, Hh, full) {
 function drawMap() {
   if (!mapBg) buildMapBg();
   mctx.clearRect(0, 0, 160, 160); mctx.save(); mctx.beginPath(); mctx.roundRect ? mctx.roundRect(0, 0, 160, 160, 8) : mctx.rect(0, 0, 160, 160); mctx.clip();
-  mctx.fillStyle = '#1e5a78'; mctx.fillRect(0, 0, 160, 160);
+  mctx.fillStyle = G.under ? '#0e1220' : '#1e5a78'; mctx.fillRect(0, 0, 160, 160);
   drawMapLayer(mctx, player.pos.x, player.pos.z, 160 / 150, 160, 160, false);
   mctx.restore();
 }
@@ -1699,8 +1721,8 @@ function openMap() {
   if (G.modal) return; if (!mapBg) buildMapBg();
   G.modal = 'map'; if (document.pointerLockElement) document.exitPointerLock();
   const S = Math.min(innerWidth - 60, innerHeight - 230, 640);
-  $('sheet').innerHTML = `<h2 class="disp">섬 지도</h2><p class="sub">${esc(ZONE_NAME[zoneAt(player.pos.x, player.pos.z)])} · 주황 마름모가 지금 여정의 목적지다.</p><canvas id="bigmap" width="${S}" height="${S}" style="width:${S}px;height:${S}px;border-radius:14px;display:block;margin:0 auto;background:#1e5a78"></canvas><div class="row"><button class="btn pri" id="closeM">닫기 (M)</button></div>`;
-  const c = $('bigmap').getContext('2d'); drawMapLayer(c, 0, 0, S / 400, S, S, true);
+  $('sheet').innerHTML = `<h2 class="disp">${G.under ? '심연 지도' : '섬 지도'}</h2><p class="sub">${esc(ZONE_NAME[zoneAt(player.pos.x, player.pos.z)])} · 주황 마름모가 지금 여정의 목적지다.</p><canvas id="bigmap" width="${S}" height="${S}" style="width:${S}px;height:${S}px;border-radius:14px;display:block;margin:0 auto;background:#1e5a78"></canvas><div class="row"><button class="btn pri" id="closeM">닫기 (M)</button></div>`;
+  const c = $('bigmap').getContext('2d'); if (G.under) { c.fillStyle = '#0e1220'; c.fillRect(0, 0, S, S); drawMapLayer(c, AB.x, AB.z, S / 240, S, S, true); } else drawMapLayer(c, 0, 0, S / 400, S, S, true);
   $('closeM').onclick = closeModal; $('modal').classList.remove('hide');
 }
 // 퀘스트 웨이포인트
@@ -1996,10 +2018,10 @@ function frame(now) {
     fx.update(dt, innerWidth, innerHeight);
     hudT -= dt; if (hudT <= 0) { hudT = 0.08; updHud(dt); }
     mapT -= dt; if (mapT <= 0) { mapT = 0.25; drawMap(); }
-    G.night = world.updateSky(G.phase, player.pos, dt); Ev.postSky();
+    G.night = world.updateSky(G.phase, player.pos, dt); Ev.postSky(); Abyss.frame(dt); if (G.under) G.night = 0.5;
     RIM.color.value.setRGB(1, 0.86, 0.66).lerp(_rimN, G.night); RIM.strength.value = 0.3 - G.night * 0.16 + (world.skyU.golden.value || 0) * 0.25; RIM.color.value.lerp(_rimG, (world.skyU.golden.value || 0) * 0.6);
     let nearestFire = 99; for (const p of builds.places) if (p.kind === 'fire' && p.lit) { const dd = Math.hypot(p.x - player.pos.x, p.z - player.pos.z); if (dd < nearestFire) nearestFire = dd; }
-    setAmbience(clamp(1 - nearestFire / 14, 0, 1), 0.04 + G.night * 0.05);
+    setAmbience(clamp(1 - nearestFire / 14, 0, 1), G.under ? 0.13 : 0.04 + G.night * 0.05);
     if (G.hp < G.maxHp * 0.25 && G.respawnT < 0) { G.heartT = (G.heartT || 0) - dt; if (G.heartT <= 0) { G.heartT = 1.1; sfx.heart(); } }
   } else if (G.state === 'sleep') {
     G.sleepFade += dt;
