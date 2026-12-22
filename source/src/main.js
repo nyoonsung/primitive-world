@@ -269,7 +269,7 @@ function setupPost() {
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
 }
 // ---------- 설정 (기기에 저장)
-const SET = Object.assign({ preset: 'auto', res: 'auto', sharp: true, post: 'auto', shadows: true, grass: -1, fov: 62, sens: 1, vol: 1 }, (() => { try { return JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { return {}; } })());
+const SET = Object.assign({ preset: 'auto', res: 'auto', sharp: true, post: 'auto', shadows: true, grass: -1, fov: 62, sens: 1, vol: 1, fps: false }, (() => { try { return JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { return {}; } })());
 // 그래픽 카드 등급 추정 (WebGL 렌더러 이름): 외장 = 최고, 내장·애플 = 균형, 휴대폰·저가 = 성능
 const GPU = (() => { try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return ''; } })();
 function autoTier() {
@@ -280,9 +280,9 @@ function autoTier() {
 }
 // 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
 const PRESETS = {
-  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 2, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4 },
-  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 3, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3 },
-  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 4, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2 },
+  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 1, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3 },
+  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
 function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
@@ -336,7 +336,24 @@ function cullActors() {
   }
 }
 let post = null;
+// 성능 표시 (설정 또는 F3): FPS, 평균·최악 프레임 시간, 해상도 배율, 그리기 횟수, 화질 단계
+const FPSM = { t: 0, n: 0, sum: 0, worst: 0, last: 0, el: null };
+function fpsMeter() {
+  const now = performance.now(), d = FPSM.last ? now - FPSM.last : 16; FPSM.last = now;
+  if (!SET.fps) { if (FPSM.el) FPSM.el.style.display = 'none'; renderer.info.autoReset = true; return; }
+  renderer.info.autoReset = false; const calls = renderer.info.render.calls, tris = renderer.info.render.triangles; renderer.info.reset();   // 한 프레임 전체(그림자·후처리 포함) 합계
+  if (!FPSM.el) { const e = document.createElement('div'); e.id = 'fpsBox'; e.style.cssText = (coarse ? 'position:fixed;left:50%;transform:translateX(-50%);top:calc(max(8px,env(safe-area-inset-top)) + 92px);' : 'position:fixed;right:12px;bottom:12px;') + 'z-index:60;font:600 11px/1.35 ui-monospace,Menlo,monospace;color:#e8f4e0;background:rgba(10,14,10,.62);padding:5px 8px;border-radius:7px;pointer-events:none;white-space:pre;backdrop-filter:blur(4px)'; document.body.appendChild(e); FPSM.el = e; }
+  FPSM.el.style.display = '';
+  FPSM.n++; FPSM.sum += d; if (d > FPSM.worst) FPSM.worst = d;
+  if (now - FPSM.t > 500) {
+    const avg = FPSM.sum / FPSM.n, tier = SET.preset === 'auto' ? autoTier() : SET.preset;
+    const col = avg < 18 ? '#9ef08a' : avg < 34 ? '#ffd166' : '#ff7a6a';
+    FPSM.el.innerHTML = `<b style="color:${col};font-size:13px">${Math.round(1000 / avg)} FPS</b>  ${avg.toFixed(1)}ms (최악 ${FPSM.worst.toFixed(0)})\n해상도 ${Math.round(renderer.getPixelRatio() / (window.devicePixelRatio || 1) * 100)}%  그리기 ${calls}  삼각형 ${(tris / 1000).toFixed(0)}k\n${({ high: '최고', balanced: '균형', perf: '성능' })[tier] || tier}${fpMode ? ' · 1인칭' : ''}`;
+    FPSM.t = now; FPSM.n = 0; FPSM.sum = 0; FPSM.worst = 0;
+  }
+}
 function renderFrame() {
+  fpsMeter();
   if (world && world.exposure) renderer.toneMappingExposure += (world.exposure - renderer.toneMappingExposure) * 0.1;
   fpHead();
   if (world) { world.bakeSky(renderer); world.cull(camera); cullActors(); }
@@ -525,7 +542,7 @@ G.hurtPlayer = (dmg, from, knock = 1, src) => {
   }
   d = Math.round(d);
   G.hp -= d; G.lastHurt = G.clock; G.invuln = 0.35;
-  if (!blocked) { player.hurtT = 0; sfx.hurt(); $('hit').style.opacity = 1; setTimeout(() => $('hit').style.opacity = 0, 90); G.shake(Math.min(0.5, d / 40)); }
+  if (!blocked) { player.hurtT = 0; sfx.hurt(); $('hit').style.opacity = 1; setTimeout(() => $('hit').style.opacity = 0, 90); G.shake(Math.min(0.5, d / 40)); vm.hurt(Math.min(1, d / 25)); }
   fx.burst(player.pos.x, player.pos.y + 1.2, player.pos.z, blocked ? 2 : 6, 'blood');
   floatAt(player, '-' + d, 'ph');
   if (from && knock) { const v = new THREE.Vector3(player.pos.x - from.x, 0, player.pos.z - from.z).normalize().multiplyScalar(knock * (blocked ? 3 : 6)); player.vel.add(v); }
@@ -702,7 +719,7 @@ function meleeHit() {
     floatAt(e, done + (back ? ' 기습!' : e.vulnerable > 0 ? ' 약점!' : ''), back || e.vulnerable > 0 ? 'crit' : '');
   }
   // 벽 조각을 실수로 치지 않는다 (철거는 건축 모드에서)
-  if (any) { sfx.hit(); G.shake(0.12); G.hitStop = 0.045; } else sfx.swing();
+  if (any) { sfx.hit(); G.shake(fpMode ? 0.07 : 0.12); G.hitStop = 0.045; vm.impact(1); } else sfx.swing();
 }
 
 // ---------- 채집 / 상호작용
@@ -1030,6 +1047,7 @@ function step(dt) {
     if (pr('KeyG')) cycleOffhand();
     if (pr('KeyM')) openMap();
     if (pr('KeyV')) setFP(!fpMode);
+    if (pr('F3')) { SET.fps = !SET.fps; saveSet(); }
     if (pr('KeyJ') && !G.modal) Ev.openJournal();
     if (G.buildMode) {
       const SL = buildSlots(), n = SL.length;
@@ -1158,7 +1176,7 @@ function step(dt) {
     } else if (mouse.l && player.atkT < 0 && player.gatherT < 0 && player.dodgeT < 0 && !player.blocking) {
       if (G.st >= W.stam * 0.4) { player.atkT = 0; player.atkDur = W.cd; G.st = Math.max(0, G.st - W.stam); G.stamT = 0.6; }
     }
-    if (player.gatherT >= 0) { player.gatherT += dt; if (G.gatherNode && G.gatherNode.type === 'tree' && player.gatherT > (player.gatherDur || 0.5) * 0.72) world.shakeTree(G.gatherNode, player.gatherT - (player.gatherDur || 0.5) * 0.72); if (player.gatherT >= (player.gatherDur || 0.5)) { player.gatherT = -1; finishGather(); } }
+    if (player.gatherT >= 0) { const gd = player.gatherDur || 0.5, gp = player.gatherT; player.gatherT += dt; if (gp < gd * 0.7 && player.gatherT >= gd * 0.7) vm.impact(0.7); if (G.gatherNode && G.gatherNode.type === 'tree' && player.gatherT > (player.gatherDur || 0.5) * 0.72) world.shakeTree(G.gatherNode, player.gatherT - (player.gatherDur || 0.5) * 0.72); if (player.gatherT >= (player.gatherDur || 0.5)) { player.gatherT = -1; finishGather(); } }
   }
   if (player.hurtT >= 0) { player.hurtT += dt; if (player.hurtT > 0.3) player.hurtT = -1; }
 
@@ -1527,6 +1545,7 @@ function openSettings() {
       <label>화면 효과</label>${seg('post', [['auto', '자동'], ['on', '켬'], ['off', '끔']])}
       <label>그림자</label>${seg('shadows', [[true, '켬'], [false, '끔']])}
       <label>풀</label>${seg('grass', [[-1, '자동'], [0, '끔'], [1, '가까이'], [2, '멀리']])}
+      <label>성능 표시</label>${seg('fps', [[true, '켬'], [false, '끔']])}
       <label>시야각</label>${rng('fov', 50, 85, 1, F.fov)}
       <label>${coarse ? '터치' : '마우스'} 감도</label>${rng('sens', 0.4, 2.5, 0.1, F.sens)}
       <label>소리 크기</label>${rng('vol', 0, 1, 0.05, F.vol)}
@@ -1789,6 +1808,7 @@ function updateCameraFP(dt) {
   camera.fov = lerp(camera.fov, aim > 0.5 ? SET.fov - 12 : SET.fov + 10, dt * 8); camera.updateProjectionMatrix();
 }
 // 1인칭일 때 내 머리는 숨긴다 (카메라가 머릿속에 들어가 화면을 가리지 않게)
+const LEGCLIP = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6); G.LEGCLIP = LEGCLIP;   // 1인칭 다리 보이기용 (이 높이 아래만 그림)
 function fpHead() {
   // 1인칭에선 내 몸(무기·방패 포함)을 화면에서 빼되 그림자에는 남긴다: 몸을 레이어 1로 옮기고, 해의 그림자 카메라만 레이어 1을 본다
   const on = !!player && fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv);
@@ -1796,8 +1816,17 @@ function fpHead() {
   if (player && (fpHead.on !== on || fpHead.p !== player || (on && fpHead.n % 30 === 0))) {   // 옷·장비가 새로 붙어도 30프레임 안에 숨긴다
     fpHead.on = on; fpHead.p = player;
     if (world && !fpHead.sh) { world.sun.shadow.camera.layers.enable(1); fpHead.sh = true; }
-    player.root.traverse(o => { if (o.isMesh || o.isSprite || o.isPoints) o.layers.set(on ? 1 : 0); });
+    // 내려다보면 다리·발은 보이게: 몸은 허벅지 중간 아래만 화면에 그리고(잘라내기 평면), 위쪽·손에 든 것은 그림자 전용
+    if (on) renderer.localClippingEnabled = true;
+    const inHand = new Set(); for (const h of [player.hand, player.lhand]) h && h.traverse(o => inHand.add(o));
+    player.root.traverse(o => {
+      if (!(o.isMesh || o.isSprite || o.isPoints)) return;
+      const leg = on && o.isMesh && !inHand.has(o) && !o.material?.transparent;
+      if (leg && !o.userData.fpc) { o.material = Array.isArray(o.material) ? o.material.map(m => { m = m.clone(); m.clippingPlanes = [LEGCLIP]; return m; }) : Object.assign(o.material.clone(), { clippingPlanes: [LEGCLIP] }); o.userData.fpc = 1; }
+      o.layers.set(on && !leg ? 1 : 0);
+    });
   }
+  LEGCLIP.constant = on ? player.pos.y + 0.45 : 1e6;
   const xs = fpMode && G.state === 'play' && !G.modal; if (xs !== fpHead.x) { fpHead.x = xs; $('xhair')?.classList.toggle('hide', !xs); }
 }
 

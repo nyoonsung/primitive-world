@@ -59,7 +59,7 @@ export class ViewModel {
       g.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
       g.visible = false; this.g.add(g); this.bowG = g;
     }
-    this.g.traverse(o => { if (o.isMesh) { vmPatch(o.material); o.frustumCulled = false; } });
+    this.g.traverse(o => { if (o.isMesh) { vmPatch(o.material); o.frustumCulled = false; o.receiveShadow = true; } });   // 나무 그늘에선 손에도 그늘
   }
   // 손 하나 (손잡이 축 = Y, 손바닥은 +X쪽에 붙고 손가락은 앞(-Z)으로 감아 돌아 -X에서 엄지와 만난다)
   makeHand(side, g) {
@@ -191,7 +191,7 @@ export class ViewModel {
   }
   sync(player) {
     const k = player.weapon, bow = k === 'bow';
-    const clone = (src) => { const c = src.clone(true); c.visible = true; c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.set(1, 1, 1); c.traverse(o => { o.visible = true; o.layers.set(0); if (o.isMesh) { o.material = Array.isArray(o.material) ? o.material.map(m => vmPatch(m.clone())) : vmPatch(o.material.clone()); o.castShadow = false; o.frustumCulled = false; } }); return c; };
+    const clone = (src) => { const c = src.clone(true); c.visible = true; c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.set(1, 1, 1); c.traverse(o => { o.visible = true; o.layers.set(0); if (o.isMesh) { o.receiveShadow = true; o.material = Array.isArray(o.material) ? o.material.map(m => vmPatch(m.clone())) : vmPatch(o.material.clone()); o.castShadow = false; o.frustumCulled = false; } }); return c; };
     const aim = (hand, d, eul) => {
       const v = new THREE.Vector3(...d).normalize(); if (eul) v.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...eul)).invert());
       // 손잡이 축 = v, 손목(손바닥 끝)은 팔뚝 쪽을 향하게 → 손목이 꺾이지 않고 팔뚝과 이어진다
@@ -236,6 +236,8 @@ export class ViewModel {
       g.visible = false; this.bowG.add(g); this.arrow = g;
     }
   }
+  impact(s) { this.imp = Math.max(this.imp || 0, s); }   // 맞혔을 때 손이 튕겨 나오는 반동
+  hurt(s) { this.hrt = Math.max(this.hrt || 0, s); }       // 맞았을 때 손이 움찔
   update(dt, player, on) {
     this.g.visible = on; if (!on) return;
     this.sync(player);
@@ -253,15 +255,16 @@ export class ViewModel {
       const u = Math.min(1, player.atkT / Math.max(0.2, player.atkDur || 0.5));
       if (fist || W.style === 'stab' || W.style === 'thrust') { // 찌르기·주먹: 앞으로 쭉
         const p = u < 0.35 ? u / 0.35 : Math.max(0, 1 - (u - 0.35) / 0.65);
-        if (fist && (this.punchL = (this.punchL ?? false))) { lz -= p * 0.32; lx += p * 0.12; ly += p * 0.05; }
-        else { rz -= p * 0.34; rx -= p * 0.12; ry += p * 0.06; ax -= p * 0.2; }
+        const pre = fist && u < 0.12 ? Math.sin(u / 0.12 * Math.PI) : 0;   // 주먹: 살짝 당겼다가 비틀며 내지른다
+        if (fist && (this.punchL = (this.punchL ?? false))) { lz -= p * 0.34 - pre * 0.05; lx += p * 0.13; ly += p * 0.06; laz += p * 0.55; }
+        else { rz -= p * 0.36 - pre * 0.05; rx -= p * 0.13; ry += p * 0.06; ax -= p * 0.2; if (fist) az -= p * 0.55; }
       } else if (W.style === 'swing') { // 휘두르기: 위·오른쪽 뒤에서 아래·왼쪽 앞으로
         const wind = u < 0.25 ? u / 0.25 : 1, hit = u < 0.25 ? 0 : u < 0.55 ? (u - 0.25) / 0.3 : 1, back = u > 0.55 ? (u - 0.55) / 0.45 : 0;
         const e = hit * hit * (3 - 2 * hit);
         rx += wind * 0.08 - e * 0.3 + back * 0.22; ry += wind * 0.18 - e * 0.22 + back * 0.04; rz += -e * 0.12 + back * 0.12;
         ax += wind * 0.9 - e * 2.1 + back * 1.2; az += wind * -0.5 + e * 0.9 - back * 0.4;
       } else if (W.style === 'throw') {
-        const e = Math.sin(u * Math.PI); ry += e * 0.15; ax += e * 1.2 - u * 1.0; rz -= u * 0.15;
+        const e = Math.sin(u * Math.PI), up = u < 0.6 ? Math.sin(u / 0.6 * Math.PI) : 0; ry += up * 0.16 + e * 0.04; rx -= e * 0.1; rz -= e * 0.12; ax += up * 0.5 - u * 0.4;   // 머리 위에서 휘돌리다 앞으로 놓는다
       }
     } else if (player.atkT < 0 && this._lastAtk >= 0 && player.weapon === 'fist') this.punchL = !this.punchL;
     this._lastAtk = player.atkT;
@@ -270,7 +273,7 @@ export class ViewModel {
     // 활: 왼손이 활을 앞으로, 오른손이 시위를 당긴다
     if (W.style === 'bow') {
       const ch = Math.max(player.charge || 0, player.aim || 0);
-      lx = -0.13 + bobX * 0.5; ly = -0.1 + bobY; lz = -0.58; lax = BOW_L[0]; lay = BOW_L[1]; laz = BOW_L[2];
+      lx = -0.155 + bobX * 0.5; ly = -0.1 + bobY; lz = -0.62; lax = BOW_L[0]; lay = BOW_L[1]; laz = BOW_L[2];
       // 오른손은 시위 가운데(당긴 만큼 뒤로)를 잡는다
       this._draw = lerp(this._draw || 0, ch * 0.18, Math.min(1, dt * 10));
       _v.set(0.0, -0.01, this.bowB + this._draw + 0.03).applyQuaternion(BOW_Q).add(this.bowG.position); _w.copy(this.R.userData.hand.position).applyEuler(this.R.rotation);
@@ -319,6 +322,8 @@ export class ViewModel {
     ry -= e2 * 0.3; ax -= e2 * 0.9; rx += e2 * 0.05; ly -= e3 * 0.3; lax -= e3 * 0.6;
     const sx = this.sw.x, sy = this.sw.y, ld = this.land * this.land;
     rx += sx; lx += sx; ry += sy - ld * 0.07 + br; ly += sy - ld * 0.07 + br; az += sx * 2.5; laz += sx * 2.5;
+    this.imp = Math.max(0, (this.imp || 0) - dt * 7); this.hrt = Math.max(0, (this.hrt || 0) - dt * 5);
+    { const i2 = this.imp * this.imp, h2 = this.hrt; rz += i2 * 0.06; ry += i2 * 0.025; ax += i2 * 0.3; lz += i2 * 0.03; ry -= h2 * 0.05; ly -= h2 * 0.05; rx += h2 * 0.03; lx -= h2 * 0.03; rz += h2 * 0.04; lz += h2 * 0.04; }
     // 주먹·시위 당기는 손은 꽉 쥔 손, 나머지는 손잡이 쥔 손
     { const fr = player.weapon === 'fist' || W.style === 'bow', fl = !(player.offhand === 'shield' || player.offhand === 'torch' || W.style === 'bow'); this.R.userData.fistM.visible = fr; this.R.userData.gripM.visible = !fr; this.L.userData.fistM.visible = fl; this.L.userData.gripM.visible = !fl; }
     // 전용 투영 갱신 (화면 비율만 따라간다)
