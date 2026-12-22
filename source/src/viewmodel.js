@@ -27,7 +27,7 @@ export class ViewModel {
     this.cam = camera; this.g = new THREE.Group(); this.g.visible = false; camera.add(this.g); this.g.position.set(0, 0.09, 0.01);   // 손목 맞춤으로 손이 내려간 만큼 전체를 올린다
     // 피부: 살짝 비치는 듯한 부드러운 결 (sheen), 가죽 감개·털 소매
     // 피부: 잔결 노멀맵 + 부드러운 sheen, 부위별 색(정점색). 가죽·털·뼈
-    const skin = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.55, sheen: 0.5, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xff9a7a), normalMap: noiseNormal(128, 1.2), normalScale: new THREE.Vector2(0.35, 0.35), clearcoat: 0.04 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.55, normalMap: noiseNormal(128, 1.2), normalScale: new THREE.Vector2(0.35, 0.35) });   // 화면을 크게 덮으므로 가벼운 표준 재질
     const wrap = new THREE.MeshStandardMaterial({ color: 0x5b3b24, roughness: 0.88, normalMap: noiseNormal(64, 3), normalScale: new THREE.Vector2(0.6, 0.6), side: THREE.DoubleSide });
     const fur = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, flatShading: true });
     const bone = new THREE.MeshStandardMaterial({ color: 0xe6dcc4, roughness: 0.5 });

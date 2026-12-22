@@ -12,7 +12,7 @@ import { H, clamp, lerp, rand, randi, pick, angDiff, zoneAt, ZONES, ZONE_NAME, Z
 import { initAudio, sfx, setAmbience, setMuted, muted, setVolume, volume } from './audio.js';
 import { ViewModel } from './viewmodel.js';
 import { FX } from './fx.js';
-import { World, FOCUS } from './world.js';
+import { World, FOCUS, TNEAR } from './world.js';
 import { setAnims } from './actors.js';
 import { Ambient } from './ambient.js';
 import { Post } from './post.js';
@@ -231,6 +231,7 @@ let world, fx, builds, player = null;
 function setupWorld() {
   quality.renderer = renderer; world = new World(scene, quality, G.tex);
   G.world = world;
+  { const p = PR(); for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds; builds.setLightCount(PR().lights);
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
@@ -279,9 +280,9 @@ function autoTier() {
 }
 // 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
 const PRESETS = {
-  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 2, grass: 52, treeLod: 60, lights: 4 },
-  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 3, grass: 38, treeLod: 46, lights: 3 },
-  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 4, grass: 24, treeLod: 34, lights: 2 },
+  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 2, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 3, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3 },
+  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 4, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
 function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
@@ -295,7 +296,8 @@ function applySettings() {
   try { builds.setLightCount(p.lights); } catch (e) { }   // 픽셀마다 계산하는 불빛 수 (바꿀 때 한 번만 셰이더 재컴파일)
   if (world) {
     const ss = world.sun.shadow; if (ss.mapSize.x !== p.shadow) { ss.mapSize.set(p.shadow, p.shadow); if (ss.map) { ss.map.dispose(); ss.map = null; } }
-    for (const c of world.cullers || []) if (c.lod) c.lodDist = p.treeLod;
+    for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; }
+    TNEAR.value = p.terr;
   }
   const sh = SET.shadows && quality.shadows;
   if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; if (world) { world.sun.castShadow = sh; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(mt => mt.needsUpdate = true); }); } renderer.shadowMap.needsUpdate = true; }
