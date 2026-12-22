@@ -110,7 +110,7 @@ export class ViewModel {
     // 팔뚝: 손목(납작) → 팔꿈치 쪽(둥글고 굵게), 위쪽 바깥에 근육 볼록
     const W0 = new THREE.Vector3(side * 0.036, -0.012, 0.075), E0 = new THREE.Vector3(side * 0.042, -0.042, 0.5);
     const NS = 26, NL = 28, pos = [], nor = [], colA = [], uv = [], idx = [];
-    const sec = t => { const s2 = Math.sin(Math.min(1, t * 1.3) * Math.PI / 2); return [0.019 + 0.02 * Math.pow(s2, 1.3), 0.029 + 0.011 * s2]; };   // [X 두께, Y 너비]
+    const sec = t => { const s2 = Math.sin(Math.max(0, Math.min(1, t * 1.3)) * Math.PI / 2); return [0.019 + 0.02 * Math.pow(s2, 1.3), 0.029 + 0.011 * s2]; };   // [X 두께, Y 너비]
     const paint = new THREE.Color(0x8e3b22), base = new THREE.Color(0xc68a64);
     for (let j = 0; j <= NL; j++) {
       const t = j / NL, c = W0.clone().lerp(E0, t), [rx, ry] = sec(t), bump = Math.exp(-Math.pow((t - 0.68) / 0.18, 2));

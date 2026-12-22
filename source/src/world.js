@@ -291,7 +291,7 @@ function makeBerries() {
     const a = c * 2.39 + rr(), el = (rr() * 0.8 - 0.15) * Math.PI / 2;
     const cx = Math.cos(el) * Math.cos(a) * 0.74, cy = 0.5 + Math.sin(el) * 0.5, cz = Math.cos(el) * Math.sin(a) * 0.74;
     for (let b = 0; b < 3 + (c % 3); b++) {
-      const g = new THREE.SphereGeometry(0.038 + rr() * 0.016, 8, 6);
+      const g = new THREE.IcosahedronGeometry(0.04 + rr() * 0.016, 1);
       g.translate(cx + (rr() - 0.5) * 0.08, cy + (rr() - 0.5) * 0.08 - b * 0.02, cz + (rr() - 0.5) * 0.08); parts.push(g);
     }
   }
@@ -522,7 +522,7 @@ export class World {
           gl_FragColor=vec4(c,1.0); }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), m);
-    this.sky.frustumCulled = false; this.sky.renderOrder = -10;
+    this.sky.frustumCulled = false; this.sky.renderOrder = 1.5;   // 하늘은 불투명한 것 다음에: 가려진 하늘은 칠하지 않는다
     this.scene.add(this.sky);
     // 별
     const n = 900, p = new Float32Array(n * 3);
@@ -550,6 +550,7 @@ export class World {
 
   // ---------- 지형
   buildTerrain() {
+    this.envI = { value: 0.6 };
     const size = 420, seg = this.q.low ? 200 : 300;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg); geo.rotateX(-Math.PI / 2);
     const p = geo.attributes.position, N = p.count;
@@ -587,30 +588,49 @@ export class World {
     const tmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
     const T = this.tex;
     if (T && T.terrD) {
-      tmat.onBeforeCompile = (sh) => {
-        sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR;
+      // 질감 섞기: 5겹을 전부 읽지 않고 가장 진한 땅 2겹 + 바위만 읽는다.
+      // (윈도우 D3D 는 반복문 안의 texture() 를 분기와 무관하게 모두 실행해 픽셀당 15번을 읽고 있었다 → textureGrad 로 진짜 분기)
+      const patch = (sh, lite) => {
+        sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI;
         sh.vertexShader = 'attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
-        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform float tNear; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
-          vec4 sampD(vec2 uv, float l){ return mix(texture(tD, vec3(uv, l)), texture(tD, vec3(uv * 0.27 + 0.13, l)), 0.35); }
-          vec4 sampN(vec2 uv, float l){ return texture(tN, vec3(uv, l)); }
+        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform float tNear, envI; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
           ` + sh.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
-            float wr = clamp(vW0.z + smoothstep(0.22, 0.5, slope), 0.0, 1.0);
-            float k = 1.0 - wr;
-            float wt[5]; wt[0] = vW0.x * k; wt[1] = vW0.y * k; wt[2] = wr; wt[3] = vW0.w * k; wt[4] = vW1.x * k;
-            vec2 uv = vWP.xz * 0.23; vec2 ruv = mix(uv, vec2(vWP.x + vWP.z, vWP.y) * 0.2, smoothstep(0.3, 0.6, slope));
-            vec3 acc = vec3(0.0); vec4 nacc = vec4(0.0); float ws = 0.0;
-            bool farT = length(vWP - cameraPosition) > tNear; // 먼 지형은 텍스처 샘플 수를 줄인다 (LOD 셰이딩)
-            for (int i = 0; i < 5; i++) { if (wt[i] < (farT ? 0.06 : 0.03)) continue; vec2 u = i == 2 ? ruv : uv; vec4 d = farT ? texture(tD, vec3(u * 0.27 + 0.13, float(i))) : sampD(u, float(i)); float hw = wt[i] * (0.6 + dot(d.rgb, vec3(0.33)) * 0.8); hw = hw * hw; acc += d.rgb * hw; nacc += (farT ? vec4(0.5, 0.5, 1.0, 0.85) : sampN(u, float(i))) * hw; ws += hw; }
-            acc /= max(ws, 1e-4); nacc /= max(ws, 1e-4);
+            float wr = clamp(vW0.z + smoothstep(0.22, 0.5, slope), 0.0, 1.0), kg = 1.0 - wr;
+            vec4 g = vec4(vW0.x, vW0.y, vW0.w, vW1.x) * kg;                     // 풀, 흙, 모래, 진흙
+            float g1 = max(max(g.x, g.y), max(g.z, g.w));
+            int i1 = g.x >= g1 ? 0 : g.y >= g1 ? 1 : g.z >= g1 ? 2 : 3;
+            vec4 gb = g; if (i1 == 0) gb.x = -1.0; else if (i1 == 1) gb.y = -1.0; else if (i1 == 2) gb.z = -1.0; else gb.w = -1.0;
+            float g2 = max(max(gb.x, gb.y), max(gb.z, gb.w));
+            int i2 = gb.x >= g2 ? 0 : gb.y >= g2 ? 1 : gb.z >= g2 ? 2 : 3;
+            if (i2 == 0) gb.x = -1.0; else if (i2 == 1) gb.y = -1.0; else if (i2 == 2) gb.z = -1.0; else gb.w = -1.0;
+            float g3 = max(0.0, max(max(gb.x, gb.y), max(gb.z, gb.w)));
+            g1 = max(g1 - g3, 0.0); g2 = max(g2 - g3, 0.0);                     // 셋째 겹만큼 빼면 겹이 바뀌는 자리에 경계선이 안 생긴다
+            float l1 = i1 < 2 ? float(i1) : float(i1 + 1), l2 = i2 < 2 ? float(i2) : float(i2 + 1);
+            vec2 uv = vWP.xz * 0.23, gx = dFdx(uv), gy = dFdy(uv);
+            vec2 ruv = mix(uv, vec2(vWP.x + vWP.z, vWP.y) * 0.2, smoothstep(0.3, 0.6, slope)), rx = dFdx(ruv), ry = dFdy(ruv);
+            float cd = length(vWP - cameraPosition); bool nearT = cd < tNear;
+            vec3 acc = vec3(0.0); vec4 nacc = vec4(0.0); float ws = 0.0; const vec4 FN = vec4(0.5, 0.5, 1.0, 0.85);
+            #define LAYER(W, L, U, DX, DY) if (W > 0.03) { vec3 d = textureGrad(tD, vec3(U * 0.27 + 0.13, L), DX * 0.27, DY * 0.27).rgb; vec4 nn = FN; \
+              if (nearT) { d = mix(textureGrad(tD, vec3(U, L), DX, DY).rgb, d, 0.35); nn = textureGrad(tN, vec3(U, L), DX, DY); } \
+              float hw = W * (0.6 + dot(d, vec3(0.33)) * 0.8); hw *= hw; acc += d * hw; nacc += nn * hw; ws += hw; }
+            LAYER(g1, l1, uv, gx, gy)
+            LAYER(g2, l2, uv, gx, gy)
+            LAYER(wr, 2.0, ruv, rx, ry)
+            acc /= max(ws, 1e-4); nacc /= max(ws, 1e-4); nacc = mix(nacc, FN, smoothstep(tNear * 0.7, tNear, cd));
             acc = mix(acc, vec3(0.93, 0.95, 0.98), vW1.y * smoothstep(0.15, 0.0, slope - 0.25 * vW1.y));
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
             vec3 tn = nacc.xyz * 2.0 - 1.0; float troughness = nacc.w;`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(clamp(troughness, 0.35, 1.0), 0.9, vW1.y);')
           .replace('#include <normal_fragment_maps>', `{ vec3 wn = normalize(vec3(1.0,0.0,0.0) * tn.x * 0.9 + vec3(0.0,0.0,1.0) * tn.y * 0.9 + vWN * tn.z); normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
+        // 가벼운 재질엔 하늘 반사광을 상수로 더한다 (sky.jpg 윗반구 평균 밝기를 미리 계산한 값)
+        if (lite) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.2095, 0.2952, 0.4303) * envI;');
       };
-      tmat.customProgramCacheKey = () => 'terrain-pbr';
+      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr3';
+      const lmat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite';
+      this.setTerrainLite = (on) => { for (const t of this.terrain.children) t.material = on ? lmat : tmat; };
     }
     // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
     this.terrain = new THREE.Group(); this.terrain.name = 'terrain';
@@ -631,7 +651,7 @@ export class World {
       g.setIndex(new THREE.BufferAttribute(idx, 1));
       g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
       g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
-      const tm = new THREE.Mesh(g, tmat); tm.receiveShadow = true; tm.matrixAutoUpdate = false; tm.updateMatrix();
+      const tm = new THREE.Mesh(g, tmat); tm.receiveShadow = true; tm.renderOrder = 1; tm.matrixAutoUpdate = false; tm.updateMatrix();
       this.terrain.add(tm);
     }
     this.scene.add(this.terrain);
@@ -723,7 +743,7 @@ export class World {
     Object.assign(m.uniforms, u);
     this.waterMat = m;
     // 가운데 촘촘, 바깥 성긴 격자 (반경 700m, 중앙 간격 ~0.8m)
-    const SEG = this.q?.low ? 110 : 170, R = 700, pos = [], idx = [];
+    const SEG = this.q?.low ? 100 : this.q?.high ? 170 : 124, R = 700, pos = [], idx = [];
     const f = (t) => R * t * (0.12 + 0.88 * t * t);
     for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) pos.push(f(i / SEG * 2 - 1), 0, f(j / SEG * 2 - 1));
     for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const a = j * (SEG + 1) + i, b2 = a + 1, c2 = a + SEG + 1, d2 = c2 + 1; idx.push(a, c2, b2, b2, c2, d2); }
@@ -1215,9 +1235,9 @@ export class World {
   // 하늘 굽기: 첫 프레임엔 통째로, 그 뒤로는 띠 4개를 돌아가며 (프레임당 1/4)
   bakeSky(renderer) {
     if (!this.skyRT) return;
-    const rt = this.skyRT, H4 = Math.ceil(rt.height / 4), prev = renderer.getRenderTarget();
+    const NB = this.skyBands || 12, rt = this.skyRT, H4 = Math.ceil(rt.height / NB), prev = renderer.getRenderTarget();
     if (this.skyBand < 0) { rt.scissorTest = false; this.skyBand = 0; }
-    else { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % 4; }
+    else { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % NB; }
     renderer.setRenderTarget(rt); renderer.render(this.skyBakeScene, this.skyBakeCam); renderer.setRenderTarget(prev);
   }
   cull(cam) {
@@ -1284,7 +1304,7 @@ export class World {
     ATM.a.x = sd.x; ATM.a.y = sd.y; ATM.a.z = sd.z; ATM.a.w = this.mist * (zn === 'swamp' ? 1.6 : zn === 'volcano' ? 0.4 : 1);
     const sc = night > 0.5 ? c1.setRGB(0.12, 0.16, 0.26) : c1.copy(this.sun.color).multiplyScalar(0.35 + golden * 1.1);
     ATM.b.x = sc.r; ATM.b.y = sc.g; ATM.b.z = sc.b; ATM.b.w = 2.0;
-    this.scene.environmentIntensity = 0.12 + dayAmt * 0.5 + (1 - night) * 0.08;
+    this.scene.environmentIntensity = 0.12 + dayAmt * 0.5 + (1 - night) * 0.08; if (this.envI) this.envI.value = this.scene.environmentIntensity;
     this.sky.position.copy(playerPos); this.stars.position.copy(playerPos);
     this.flag.rotation.y = Math.sin(this.time.u.value * 2) * 0.2;
     return night;

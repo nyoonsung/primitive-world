@@ -42,8 +42,12 @@ try { if (localStorage.getItem('primalwild.low') === '1') quality.low = true; } 
 quality.shadows = !quality.low || !coarse;
 
 // ---------- 렌더러
+// 꺼져 있는(또는 닿지 않는) 점광원은 계산을 건너뛴다: 원래는 밝기 0 인 불빛도 픽셀마다 끝까지 계산한다
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(/(getPointLightInfo\( pointLight[\s\S]*?)(RE_Direct\([^;]*;)/, '$1if ( directLight.visible ) { $2 }');
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !quality.low, powerPreference: 'high-performance' });
+// 화면 버퍼 안티앨리어싱은 후처리를 안 쓰는 PC(성능 단계)에서만 — 후처리를 쓰면 합성 한 장에 4배 버퍼를 쓰는 낭비였다
+const wantAA = (() => { if (quality.low) return false; let s = {}; try { s = JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { } return s.post === 'off' || s.preset === 'perf'; })();
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: wantAA, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.low ? 1 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = quality.shadows; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
@@ -229,9 +233,9 @@ function goFull() {
 // ---------- 초기 구성
 let world, fx, builds, player = null;
 function setupWorld() {
-  quality.renderer = renderer; world = new World(scene, quality, G.tex);
+  quality.renderer = renderer; quality.high = PR().post > 1; world = new World(scene, quality, G.tex);
   G.world = world;
-  { const p = PR(); for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
+  { const p = PR(); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds; builds.setLightCount(PR().lights);
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
@@ -280,9 +284,9 @@ function autoTier() {
 }
 // 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
 const PRESETS = {
-  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 1, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4 },
-  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3 },
-  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2 },
+  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 1, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4, aa: 2, lite: false, bands: 8 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3, aa: 0, lite: true, bands: 16 },
+  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2, aa: 0, lite: true, bands: 24 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
 function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
@@ -297,7 +301,8 @@ function applySettings() {
   if (world) {
     const ss = world.sun.shadow; if (ss.mapSize.x !== p.shadow) { ss.mapSize.set(p.shadow, p.shadow); if (ss.map) { ss.map.dispose(); ss.map = null; } }
     for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; }
-    TNEAR.value = p.terr;
+    TNEAR.value = p.terr; world.setTerrainLite?.(p.lite); world.skyBands = p.bands; world.skyBand = -1;
+    if (post) post.setSamples(p.aa);
   }
   const sh = SET.shadows && quality.shadows;
   if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; if (world) { world.sun.castShadow = sh; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(mt => mt.needsUpdate = true); }); } renderer.shadowMap.needsUpdate = true; }
@@ -313,8 +318,10 @@ function dynRes() {
   DR.ema += (ft - DR.ema) * 0.08; DR.t += ft;
   if (DR.t < 0.5) return; DR.t = 0;
   let s = DR.scale; const lo = coarse ? 0.6 : 0.7;
-  DR.bad = DR.ema > 1 / 40 ? (DR.bad || 0) + 1 : 0;           // 25fps 아래가 1초 넘게 이어질 때만 낮춘다
-  if (DR.bad >= 2) { s = Math.max(lo, s - 0.1); DR.bad = 0; } else if (DR.ema < 1 / 52) s = Math.min(1, s + 0.1);
+  // 50fps 아래면 0.85 까지만 살짝(선명도 보정으로 티가 안 나는 범위), 33fps 아래면 더 낮춘다. 낮춘 뒤 한동안은 올리지 않는다 (오르내리며 버퍼를 다시 만들 때의 끊김 방지)
+  const floor = DR.ema > 1 / 33 ? lo : 0.85; DR.hold = Math.max(0, (DR.hold || 0) - 0.5);
+  DR.bad = DR.ema > 1 / 50 && s > floor + 0.01 ? (DR.bad || 0) + 1 : 0;
+  if (DR.bad >= 3) { s = Math.max(floor, s - (DR.ema > 1 / 33 ? 0.15 : 0.075)); DR.bad = 0; DR.hold = 12; } else if (DR.ema < 1 / 57 && !DR.hold && s < 1) { s = Math.min(1, s + 0.075); DR.hold = 6; }
   if (s !== DR.scale) { DR.scale = s; const pr = Math.max(0.5, prCap() * s); renderer.setPixelRatio(pr); }
   DR.slow = (s <= lo + 0.01 && DR.ema > 1 / 35) ? (DR.slow || 0) + 1 : 0;
   if (DR.slow >= 4 && !quality.noPost && SET.post === 'auto') { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
@@ -342,7 +349,7 @@ function fpsMeter() {
   const now = performance.now(), d = FPSM.last ? now - FPSM.last : 16; FPSM.last = now;
   if (!SET.fps) { if (FPSM.el) FPSM.el.style.display = 'none'; renderer.info.autoReset = true; return; }
   renderer.info.autoReset = false; const calls = renderer.info.render.calls, tris = renderer.info.render.triangles; renderer.info.reset();   // 한 프레임 전체(그림자·후처리 포함) 합계
-  if (!FPSM.el) { const e = document.createElement('div'); e.id = 'fpsBox'; e.style.cssText = (coarse ? 'position:fixed;left:50%;transform:translateX(-50%);top:calc(max(8px,env(safe-area-inset-top)) + 92px);' : 'position:fixed;right:12px;bottom:12px;') + 'z-index:60;font:600 11px/1.35 ui-monospace,Menlo,monospace;color:#e8f4e0;background:rgba(10,14,10,.62);padding:5px 8px;border-radius:7px;pointer-events:none;white-space:pre;backdrop-filter:blur(4px)'; document.body.appendChild(e); FPSM.el = e; }
+  if (!FPSM.el) { const e = document.createElement('div'); e.id = 'fpsBox'; e.style.cssText = (coarse ? 'position:fixed;left:50%;transform:translateX(-50%);top:calc(max(8px,env(safe-area-inset-top)) + 92px);' : 'position:fixed;right:12px;bottom:12px;') + 'z-index:60;font:600 11px/1.35 ui-monospace,Menlo,monospace;color:#e8f4e0;background:rgba(10,14,10,.62);padding:5px 8px;border-radius:7px;pointer-events:none;white-space:pre;'; document.body.appendChild(e); FPSM.el = e; }
   FPSM.el.style.display = '';
   FPSM.n++; FPSM.sum += d; if (d > FPSM.worst) FPSM.worst = d;
   if (now - FPSM.t > 500) {
@@ -367,7 +374,7 @@ function renderFrame() {
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
   const usePost = world && (SET.post === 'on' || (SET.post === 'auto' && PR().post > 0 && (!quality.low || quality.mid) && !quality.noPost));
-  if (usePost && !post) { try { post = new Post(renderer, quality.low); } catch (e) { quality.noPost = true; } }
+  if (usePost && !post) { try { post = new Post(renderer, quality.low, PR().aa); } catch (e) { quality.noPost = true; } }
   if (post && usePost) {
     if (renderer.toneMapping !== THREE.NoToneMapping) renderer.toneMapping = THREE.NoToneMapping;
     const night = G.night || 0, golden = world.skyU.golden.value;
@@ -2040,15 +2047,14 @@ function dbgPlace(kind, a) {
   else { builds.addPiece(t); G.stats.built[kind]++; G.stats.builtMat[G.buildMat] = (G.stats.builtMat[G.buildMat] || 0) + 1; if (kind === 'floor' && t.L >= 1) G.stats.roof = true; }
   checkBed(); return 'ok';
 }
-G.Ev = Ev;
+G.Ev = Ev; G.renderFrame = () => renderFrame();
 G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEnding();
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
 (async () => {
   const fade = document.createElement('div'); fade.id = 'fade'; document.body.appendChild(fade);
-  await loadModels();
-  await loadTextures();
+  await Promise.all([loadModels(), loadTextures()]);   // 모델과 질감을 동시에 받는다
   $('lmsg').textContent = '섬을 만드는 중…';
   await new Promise(r => setTimeout(r, 30));
   setupWorld();

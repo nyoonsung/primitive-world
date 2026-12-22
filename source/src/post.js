@@ -7,10 +7,12 @@ const VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position
 const mat = (fs, uniforms) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false });
 
 export class Post {
-  constructor(renderer, lite = false) {
+  constructor(renderer, lite = false, samples = 2) {
     this.r = renderer; this.lite = lite;
-    const o = { type: THREE.HalfFloatType, depthBuffer: false };
-    this.main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 });
+    // R11G11B10: 16비트 실수 4채널의 절반 크기 — 내장 그래픽은 메모리 대역폭이 병목이라 차이가 크다
+    const HF = renderer.getContext().getExtension('EXT_color_buffer_float') ? { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } : { type: THREE.HalfFloatType };
+    const o = { ...HF, depthBuffer: false };
+    this.main = new THREE.WebGLRenderTarget(4, 4, { ...HF, samples });
     this.kA = new THREE.WebGLRenderTarget(4, 4, o); this.kB = new THREE.WebGLRenderTarget(4, 4, o);   // 가로 빛줄기(아나모픽)
     this.qA = new THREE.WebGLRenderTarget(4, 4, o); this.qB = new THREE.WebGLRenderTarget(4, 4, o);
     this.sA = new THREE.WebGLRenderTarget(4, 4, o); this.sB = new THREE.WebGLRenderTarget(4, 4, o);
@@ -34,21 +36,34 @@ export class Post {
         c += (texture2D(t, vUv + dir * 1.385).rgb + texture2D(t, vUv - dir * 1.385).rgb) * 0.316;
         c += (texture2D(t, vUv + dir * 3.231).rgb + texture2D(t, vUv - dir * 3.231).rgb) * 0.070;
         gl_FragColor = vec4(c, 1.0); }`, { t: { value: null }, dir: { value: new THREE.Vector2() } });
-    this.mComp = mat(`uniform sampler2D tMain, tBloom, tWide, tShaft, tStreak, tVis; uniform vec3 sunCol; uniform float exposure, shaft, bloom, time, flare, streak, ca, golden, night, aspect, sharp; uniform vec2 px; uniform vec2 sunUv; varying vec2 vUv;
+    this.mComp = mat(`uniform sampler2D tMain, tBloom, tWide, tShaft, tStreak, tVis; uniform vec3 sunCol; uniform float exposure, shaft, bloom, time, flare, streak, ca, golden, night, aspect, sharp, fxaa; uniform vec2 px; uniform vec2 sunUv; varying vec2 vUv;
       float disc(vec2 p, float r){ return smoothstep(r, r * 0.55, length(p * vec2(aspect, 1.0))); }
       vec3 RRT(vec3 v){ vec3 a = v*(v+0.0245786)-0.000090537; vec3 b = v*(0.983729*v+0.4329510)+0.238081; return a/b; }
       vec3 aces(vec3 c){ const mat3 I = mat3(vec3(0.59719,0.07600,0.02840),vec3(0.35458,0.90834,0.13383),vec3(0.04823,0.01566,0.83777));
         const mat3 O = mat3(vec3(1.60475,-0.10208,-0.00327),vec3(-0.53108,1.10813,-0.07276),vec3(-0.07367,-0.00605,1.07602));
         c = O * RRT(I * c); return clamp(c, 0.0, 1.0); }
       vec3 srgb(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
+      float tl(vec3 v){ float l = dot(v, vec3(0.2126,0.7152,0.0722)) * exposure; return l / (1.0 + l); }
       void main(){
         vec3 c = texture2D(tMain, vUv).rgb;
         vec2 q0 = vUv - 0.5; float e2 = dot(q0, q0);
         // 선명하게(대비 적응 샤프닝): 이웃 4칸과의 차이를 키우되, 이웃의 최소·최대를 넘지 않게 (헤일로 없음)
-        if (sharp > 0.0) {
+        if (sharp > 0.0 || fxaa > 0.0) {
           vec3 a = texture2D(tMain, vUv + vec2(px.x, 0.0)).rgb, b = texture2D(tMain, vUv - vec2(px.x, 0.0)).rgb, d = texture2D(tMain, vUv + vec2(0.0, px.y)).rgb, f = texture2D(tMain, vUv - vec2(0.0, px.y)).rgb;
           vec3 mn = min(c, min(min(a, b), min(d, f))), mx = max(c, max(max(a, b), max(d, f)));
-          c = clamp(c + (c - (a + b + d + f) * 0.25) * sharp * 1.6, mn, mx);
+          float keep = 1.0;
+          // 계단 제거(FXAA 방식): 밝기 차가 큰 경계에서 경계선 방향으로만 섞는다 — 하드웨어 안티앨리어싱보다 훨씬 싸다
+          if (fxaa > 0.0) {
+            float lr = tl(a), ll = tl(b), lu = tl(d), ld = tl(f), lc = tl(c), hi = max(lc, max(max(lr, ll), max(lu, ld))), lo2 = min(lc, min(min(lr, ll), min(lu, ld)));
+            float rg = hi - lo2, e = smoothstep(0.05, 0.14, rg);
+            if (e > 0.0) {
+              vec2 t = vec2(-(lu - ld), lr - ll); float tm = min(abs(t.x), abs(t.y)) + 0.02; t = clamp(t / tm, -4.0, 4.0) * px;
+              vec3 s1 = 0.5 * (textureLod(tMain, vUv + t * 0.1667, 0.0).rgb + textureLod(tMain, vUv - t * 0.1667, 0.0).rgb);
+              vec3 s2 = 0.5 * s1 + 0.25 * (textureLod(tMain, vUv + t * 0.5, 0.0).rgb + textureLod(tMain, vUv - t * 0.5, 0.0).rgb);
+              float l2 = tl(s2); c = mix(c, (l2 < lo2 || l2 > hi) ? s1 : s2, e); keep = 1.0 - e;
+            }
+          }
+          c = mix(c, clamp(c + (c - (a + b + d + f) * 0.25) * sharp * 1.6, mn, mx), keep);
         }
         if (ca > 0.0) { vec2 o = q0 * e2 * ca; c += vec3(texture2D(tMain, vUv + o).r - texture2D(tMain, vUv).r, 0.0, texture2D(tMain, vUv - o).b - texture2D(tMain, vUv).b); }
         vec3 wide = texture2D(tWide, vUv).rgb;
@@ -80,7 +95,7 @@ export class Post {
         c = srgb(clamp(c, 0.0, 1.0));
         c += (fract(sin(dot(vUv * 1000.0 + time, vec2(12.9898,78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(c, 1.0); }`,
-      { tMain: { value: null }, tBloom: { value: null }, tWide: { value: null }, tShaft: { value: null }, sunCol: { value: new THREE.Color() }, exposure: { value: 1 }, shaft: { value: 0 }, bloom: { value: 0.25 }, time: { value: 0 }, tStreak: { value: null }, tVis: { value: null }, flare: { value: 0 }, streak: { value: 0 }, ca: { value: 0 }, golden: { value: 0 }, night: { value: 0 }, aspect: { value: 1 }, sunUv: { value: new THREE.Vector2() }, sharp: { value: 0.4 }, px: { value: new THREE.Vector2() } });
+      { fxaa: { value: 0 }, tMain: { value: null }, tBloom: { value: null }, tWide: { value: null }, tShaft: { value: null }, sunCol: { value: new THREE.Color() }, exposure: { value: 1 }, shaft: { value: 0 }, bloom: { value: 0.25 }, time: { value: 0 }, tStreak: { value: null }, tVis: { value: null }, flare: { value: 0 }, streak: { value: 0 }, ca: { value: 0 }, golden: { value: 0 }, night: { value: 0 }, aspect: { value: 1 }, sunUv: { value: new THREE.Vector2() }, sharp: { value: 0.4 }, px: { value: new THREE.Vector2() } });
     // 해가 나무·산에 가렸는지: 해 주변 밝기를 1x1 로 줄여 본다 (다음 프레임 합성에서 사용)
     this.mVis = mat(`uniform sampler2D t; uniform vec2 sun; varying vec2 vUv;
       void main(){ float v = 0.0; for (int i = 0; i < 5; i++) for (int j = 0; j < 5; j++) { vec2 o = (vec2(float(i), float(j)) - 2.0) * 0.006; vec3 c = texture2D(t, sun + o).rgb; v += smoothstep(0.55, 1.3, dot(c, vec3(0.2126,0.7152,0.0722))); }
@@ -88,6 +103,7 @@ export class Post {
     this.vis = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }); this.visV = 0;
     this.v = new THREE.Vector2();
   }
+  setSamples(n) { if (this.main.samples !== n) { this.main.samples = n; this.main.dispose(); } }
   setSize() {
     const s = this.r.getDrawingBufferSize(this.v), w = Math.max(4, s.x), h = Math.max(4, s.y);
     this.main.setSize(w, h);
@@ -135,7 +151,7 @@ export class Post {
     }
     const u = this.mComp.uniforms;
     u.tMain.value = this.main.texture; u.tBloom.value = this.qA.texture; u.tWide.value = this.eA.texture; u.tShaft.value = this.sA.texture; u.tStreak.value = this.kA.texture;
-    u.flare.value = flare; u.sharp.value = o.sharp ?? 0.4; u.px.value.set(1 / w, 1 / h); u.streak.value = stk > 0.01 ? stk : 0; u.ca.value = this.lite ? 0 : (o.ca ?? 0.012); u.golden.value = o.golden || 0; u.night.value = o.night || 0; u.aspect.value = w / h; u.sunUv.value.copy(sun);
+    u.fxaa.value = this.main.samples ? 0 : 1; u.flare.value = flare; u.sharp.value = o.sharp ?? 0.4; u.px.value.set(1 / w, 1 / h); u.streak.value = stk > 0.01 ? stk : 0; u.ca.value = this.lite ? 0 : (o.ca ?? 0.012); u.golden.value = o.golden || 0; u.night.value = o.night || 0; u.aspect.value = w / h; u.sunUv.value.copy(sun);
     u.tVis.value = this.vis.texture;
     u.sunCol.value.copy(o.sunCol); u.exposure.value = o.exposure; u.shaft.value = shaft; u.bloom.value = o.bloom; u.time.value = (o.time % 100);
     this.pass(this.mComp, null);
