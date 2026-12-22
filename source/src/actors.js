@@ -5,6 +5,7 @@ import { H, clamp, lerp, angDiff, rand, pick, smooth } from './util.js';
 import { sfx } from './audio.js';
 import { EQUIP, OFFHANDS } from './items.js';
 import { clone as skelClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 
 // ---------- 윤곽광(림라이트): 캐릭터·짐승이 배경에서 또렷하게 보이도록
 export const RIM = { color: { value: new THREE.Color(0xffe0b0) }, strength: { value: 0.35 } };
@@ -148,6 +149,29 @@ function legMaterial(mat, U) {
 }
 
 // ---------- 모델 준비
+// 먼 거리용 저폴리 모델: 짐승 모델(삼각형 5천여 개)을 meshoptimizer 로 약 1/5 로 줄여 둔다. 정점은 그대로 쓰고 삼각형 목록만 새로 → 뼈대·UV 그대로
+export async function buildLODs(models, names) {
+  try { await MeshoptSimplifier.ready; } catch (e) { return; }
+  const seen = new Set();
+  for (const n of names) {
+    const m = models[n]; if (!m) continue;
+    const geos = []; m.traverse(o => { if (o.isMesh && o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); geos.push(o.geometry); } });
+    for (const g of geos) {
+      const P = g.attributes.position, I = g.index; if (!I || I.count < 3000) continue;
+      const pos = new Float32Array(P.count * 3); for (let i = 0; i < P.count; i++) { pos[i * 3] = P.getX(i); pos[i * 3 + 1] = P.getY(i); pos[i * 3 + 2] = P.getZ(i); }
+      const idx = new Uint32Array(I.count); for (let i = 0; i < I.count; i++) idx[i] = I.getX(i);
+      try {
+        const [out] = MeshoptSimplifier.simplify(idx, pos, 3, Math.floor(I.count * 0.2 / 3) * 3, 0.03, ['LockBorder']);
+        if (out.length >= 30 && out.length < I.count * 0.7) {
+          const g2 = new THREE.BufferGeometry(); for (const k in g.attributes) g2.setAttribute(k, g.attributes[k]);
+          g2.setIndex(new THREE.BufferAttribute(out, 1)); g2.boundingSphere = g.boundingSphere || (g.computeBoundingSphere(), g.boundingSphere); g2.boundingBox = g.boundingBox;
+          g.userData.lod1 = g2;
+        }
+      } catch (e) { }
+      await new Promise(r => setTimeout(r, 0));   // 한 번에 몰아서 하지 않는다 (끊김 방지)
+    }
+  }
+}
 export function normalizeModel(src, { size, by = 'max', faceX = false, flipZ = false }) {
   let skinned = false; src.traverse(o => { if (o.isSkinnedMesh) skinned = true; });
   const inner = skinned ? skelClone(src) : src.clone(true);

@@ -66,7 +66,8 @@ export class ViewModel {
       // 3인칭 무기는 몸 비율(1.8배 축소)에 맞춰져 있다 → 손 크기에 맞게 키운다
       if (src && k !== 'fist' && !bow) { const c = clone(src); c.scale.multiplyScalar({ spear: 0.95, axe: 1.0, pick: 1.05, club: 1.1 }[k] || 1.2); h.add(c); }
       // 손 축보다 앞으로 더 눕혀 들어야 화면 앞쪽으로 뻗는다 (창은 거의 수평으로 겨눈다)
-      h.rotation.set({ spear: -0.5, axe: -0.62, pick: -0.6, club: -0.5 }[k] ?? -0.45, 0, k === 'axe' ? -0.25 : 0); h.position.set(0, 0, 0);
+      const T = { spear: [-0.5, 0, 0.1], axe: [0.25, -0.45, 0.4], pick: [0.22, -0.35, 0.4], club: [0.28, 0, 0.38], dagger: [0.12, 0, 0.4], sword: [0.22, 0, 0.36], sling: [-0.1, 0, 0.4] }[k] || [0.2, 0, 0.4];
+      h.rotation.set(T[0], T[1], T[2]); h.position.set(0, 0, 0);
       if (k === 'spear') h.position.y = -0.3;
     }
     const o = bow ? 'bow' : player.offhand;
@@ -86,7 +87,7 @@ export class ViewModel {
     const W = WEAPONS[player.weapon] || {}, mv = Math.min(1, player.moveAmt || 0), run = player.sprinting ? 1.6 : 1;
     const bobX = Math.sin(this.t * 7 * run) * 0.018 * mv, bobY = -Math.abs(Math.cos(this.t * 7 * run)) * 0.016 * mv + Math.sin(this.t * 1.7) * 0.005;
     // 오른손 기본 자세
-    let rx = 0.26 + bobX, ry = -0.30 + bobY, rz = -0.52, ax = 0.15, ay = 0.15, az = 0;
+    let rx = 0.3 + bobX, ry = -0.33 + bobY, rz = -0.55, ax = 0.2, ay = 0.25, az = -0.1;
     let lx = -0.28 + bobX, ly = -0.33 + bobY, lz = -0.55, lax = 0.12, lay = -0.15, laz = 0;
     const fist = player.weapon === 'fist';
     if (fist) { ry += 0.03; ly += 0.03; }

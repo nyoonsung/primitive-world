@@ -736,14 +736,15 @@ export class World {
     const fiberGeo = makeFiber();
     const obsGeo = jitter(new THREE.OctahedronGeometry(0.8, 0), 0.25, 11); obsGeo.scale(0.8, 1.4, 0.8); obsGeo.translate(0, 0.6, 0);
     const std = (o) => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.9 }, o));
+    const leaf = (o) => { const p = Object.assign({}, o); delete p.roughness; const m = new THREE.MeshLambertMaterial(p); m.color.multiplyScalar(1.12); return m; };
     const counts = { tree: 1150, rock: 420, stone: 120, bush: 80, herb: 50, fiber: 100, obs: 16 };
     this.im = {
       trunk: new THREE.InstancedMesh(trunkGeo, this.tex.bark ? std({ color: 0xe0c4a4, map: this.tex.bark.d, normalMap: this.tex.bark.n, roughnessMap: this.tex.bark.r }) : std({ color: 0x6b4a2e }), counts.tree),
-      pine: new THREE.InstancedMesh(pineGeo, std({ color: 0xffffff, map: needleTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 }), counts.tree),
-      oak: new THREE.InstancedMesh(oakGeo, std({ color: 0xffffff, map: leafTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.8 }), counts.tree),
+      pine: new THREE.InstancedMesh(pineGeo, leaf({ color: 0xffffff, map: needleTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 }), counts.tree),
+      oak: new THREE.InstancedMesh(oakGeo, leaf({ color: 0xffffff, map: leafTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.8 }), counts.tree),
       rock: new THREE.InstancedMesh(rockGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff, flatShading: true }), counts.rock),
       stone: new THREE.InstancedMesh(stoneGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xe8e2d8, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xb8b2a6 }), counts.stone),
-      bush: new THREE.InstancedMesh(bushGeo, std({ color: 0xa8b48c, map: bushTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78 }), counts.bush),
+      bush: new THREE.InstancedMesh(bushGeo, leaf({ color: 0xa8b48c, map: bushTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78 }), counts.bush),
       berry: new THREE.InstancedMesh(berryGeo, std({ color: 0xffffff, roughness: 0.2, emissive: 0x2a0008, envMapIntensity: 1.0 }), counts.bush),
       fiber: new THREE.InstancedMesh(fiberGeo, std({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, roughness: 0.82 }), counts.fiber),
       obs: new THREE.InstancedMesh(obsGeo, std({ color: 0x1a1424, roughness: 0.15, metalness: 0.3, flatShading: true, emissive: 0x2a0a40, emissiveIntensity: 0.5 }), counts.obs),
@@ -1103,7 +1104,7 @@ export class World {
       if (cell) sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv.x += aCell * 0.25;');
     };
     const mk = (cell) => {
-      const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: atlas, alphaTest: 0.38, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.9, vertexColors: true });
+      const m = new THREE.MeshLambertMaterial({ color: 0xffffff, map: atlas, alphaTest: 0.38, alphaToCoverage: true, side: THREE.DoubleSide, vertexColors: true }); m.color.multiplyScalar(1.12);
       m.onBeforeCompile = (sh) => wind(sh, cell ? '1.1' : '0.9', cell); m.customProgramCacheKey = () => cell ? 'flowerC' : 'grassC';
       m.envMapIntensity = 0.3; return m;
     };
@@ -1151,7 +1152,7 @@ export class World {
       update(cam) {
         if (!R || !im.visible) return;
         const p = cam.position, ccx = Math.floor(p.x / CH), ccz = Math.floor(p.z / CH), rc = Math.ceil(R / CH);
-        let n = 0, fn = 0, built = 0; const budget = chunks.size < 8 ? 999 : 6;
+        let n = 0, fn = 0, built = 0; const budget = chunks.size < 8 ? 999 : 2;   // 새 풀 덩어리는 조금씩 (이동 중 끊김 방지)
         for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) {
           const cx = ccx + i, cz = ccz + j, k = cx + ':' + cz;
           const mx = (cx + 0.5) * CH - p.x, mz = (cz + 0.5) * CH - p.z; if (mx * mx + mz * mz > (R + CH) * (R + CH)) continue;

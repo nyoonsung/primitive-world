@@ -16,7 +16,7 @@ import { World, FOCUS } from './world.js';
 import { setAnims } from './actors.js';
 import { Ambient } from './ambient.js';
 import { Post } from './post.js';
-import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM } from './actors.js';
+import { Player, Enemy, TYPES, WEAPONS, MAINS, CHARS, normalizeModel, RIM, buildLODs } from './actors.js';
 import { Builds, PIECES, PLACE, BUILD_SLOTS, MAT_NAME, S as CELL } from './build.js';
 import { ICON, ITEMS, INV_GROUPS, INV_QUICK, FOODS, FOOD_ORDER, MEDS, EQUIP, OFFHANDS, ARMORS, STATIONS, RECIPES, RECIPE_CATS } from './items.js';
 import { QUESTS, ACTS, BEACON_COST, CANOE_COST } from './quests.js';
@@ -81,6 +81,7 @@ async function loadModels() {
     done++; upd();
   }));
   fill.style.width = '100%';
+  setTimeout(() => buildLODs(G.models, Object.keys(G.models).filter(k => !/^weapon|^source|primal-human|heroine/.test(k))).then(() => { G.lodV = (G.lodV || 0) + 1; }), 1500);
 }
 
 // ---------- 텍스처 (Poly Haven PBR + 하늘)
@@ -294,12 +295,17 @@ function dynRes() {
   if (DR.slow >= 4 && !quality.noPost && SET.post === 'auto') { quality.noPost = true; DR.slow = 0; console.info('후처리 끔 (기기 성능)'); }
 }
 // 동물: 안개 너머는 숨기고, 가까운 것만 그림자
+G.cullActors = () => cullActors();
 function cullActors() {
   const far = (scene.fog ? scene.fog.far : 300) + 12, cp = camera.position;
   for (const e of G.enemies) {
     const d = Math.hypot(e.pos.x - cp.x, e.pos.z - cp.z);
-    const vis = d < far + (e.c.size || 1) * 2;
+    const vis = d < Math.min(far, 150) + (e.c.size || 1) * 2;
     if (e.root.visible !== vis && !e.dead) e.root.visible = vis;
+    // 멀면 저폴리 모델로 (큰 짐승일수록 더 멀리까지 원본)
+    const lod = vis && d > 24 + (e.c.size || 1) * 6 ? 1 : 0;
+    if (!e._ms || e._msv !== G.lodV) { e._msv = G.lodV; e._lod = -1; e._ms = []; e.root.traverse(o => { const g0 = o.userData.g0 || o.geometry; if (o.isMesh && g0 && g0.userData.lod1) { o.userData.g0 = g0; e._ms.push(o); } }); }
+    if (e._lod !== lod) { e._lod = lod; for (const o of e._ms) o.geometry = lod ? o.userData.g0.userData.lod1 : o.userData.g0; }
     const sh = d < 40;
     if (e._sh !== sh) { e._sh = sh; e.root.traverse(o => { if (o.isMesh) o.castShadow = sh; }); }
   }
@@ -1751,7 +1757,8 @@ function updateCameraFP(dt) {
 function fpHead() {
   // 1인칭에선 내 몸(무기·방패 포함)을 화면에서 빼되 그림자에는 남긴다: 몸을 레이어 1로 옮기고, 해의 그림자 카메라만 레이어 1을 본다
   const on = !!player && fpMode && G.state === 'play' && !(G.dbg && G.dbg.camOv);
-  if (player && (fpHead.on !== on || fpHead.p !== player)) {
+  fpHead.n = (fpHead.n || 0) + 1;
+  if (player && (fpHead.on !== on || fpHead.p !== player || (on && fpHead.n % 30 === 0))) {   // 옷·장비가 새로 붙어도 30프레임 안에 숨긴다
     fpHead.on = on; fpHead.p = player;
     if (world && !fpHead.sh) { world.sun.shadow.camera.layers.enable(1); fpHead.sh = true; }
     player.root.traverse(o => { if (o.isMesh || o.isSprite || o.isPoints) o.layers.set(on ? 1 : 0); });

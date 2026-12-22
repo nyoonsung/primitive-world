@@ -121,7 +121,7 @@ export class Builds {
     this.ghostRing = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.5, 20), this.mats.ghostOk); this.ghostRing.visible = false; this.scene.add(this.ghostRing);
     // 고정 광원 풀 (재컴파일 방지)
     this.lights = [];
-    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xff8a3a, 0, 24, 1.6); this.scene.add(l); this.lights.push(l); }
+    for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xff8a3a, 0, 24, 1.6); this.scene.add(l); this.lights.push(l); }   // 가까운 불빛만 (픽셀마다 계산되는 광원 수를 줄인다)
     this.ray = new THREE.Raycaster();
     this.time = 0;
   }
