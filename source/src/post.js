@@ -25,10 +25,10 @@ export class Post {
       void main(){ vec3 c = texture2D(t, vUv).rgb; float l = dot(c, vec3(0.2126,0.7152,0.0722));
         vec2 d = (vUv - sun) * vec2(aspect, 1.0); float f = exp(-dot(d, d) * 3.5);
         gl_FragColor = vec4(c * smoothstep(0.42, 1.1, l) * f, 1.0); }`, { t: { value: null }, sun: { value: new THREE.Vector2() }, aspect: { value: 1 } });
-    this.mRadial = mat(`uniform sampler2D t; uniform vec2 sun; uniform float len; varying vec2 vUv;
-      void main(){ vec2 dlt = (sun - vUv) * len / 24.0; vec2 uv = vUv; vec3 acc = vec3(0.0); float w = 1.0, ws = 0.0;
-        for (int i = 0; i < 24; i++) { acc += texture2D(t, uv).rgb * w; ws += w; w *= 0.955; uv += dlt; }
-        gl_FragColor = vec4(acc / ws, 1.0); }`, { t: { value: null }, sun: { value: new THREE.Vector2() }, len: { value: 0.5 } });
+    this.mRadial = mat(`uniform sampler2D t; uniform vec2 sun; uniform float len, taps; varying vec2 vUv;
+      void main(){ vec2 dlt = (sun - vUv) * len / taps; vec2 uv = vUv; vec3 acc = vec3(0.0); float w = 1.0, ws = 0.0;
+        for (int i = 0; i < 24; i++) { if (float(i) >= taps) break; acc += texture2D(t, uv).rgb * w; ws += w; w *= 0.955; uv += dlt; }
+        gl_FragColor = vec4(acc / ws, 1.0); }`, { t: { value: null }, sun: { value: new THREE.Vector2() }, taps: { value: 24 }, len: { value: 0.5 } });
     this.mBlur = mat(`uniform sampler2D t; uniform vec2 dir; varying vec2 vUv;
       void main(){ vec3 c = texture2D(t, vUv).rgb * 0.227;
         c += (texture2D(t, vUv + dir * 1.385).rgb + texture2D(t, vUv - dir * 1.385).rgb) * 0.316;
@@ -122,7 +122,7 @@ export class Post {
     const sun = new THREE.Vector2(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
     if (shaft > 0.01) {
       this.mShaftSrc.uniforms.t.value = this.main.texture; this.mShaftSrc.uniforms.sun.value.copy(sun); this.mShaftSrc.uniforms.aspect.value = w / h; this.pass(this.mShaftSrc, this.sA);
-      this.mRadial.uniforms.t.value = this.sA.texture; this.mRadial.uniforms.sun.value.copy(sun); this.mRadial.uniforms.len.value = 0.85; this.pass(this.mRadial, this.sB);
+      this.mRadial.uniforms.t.value = this.sA.texture; this.mRadial.uniforms.sun.value.copy(sun); this.mRadial.uniforms.len.value = 0.85; this.mRadial.uniforms.taps.value = o.lite ? 12 : 24; this.pass(this.mRadial, this.sB);
       this.mRadial.uniforms.t.value = this.sB.texture; this.mRadial.uniforms.len.value = 0.22; this.pass(this.mRadial, this.sA);
     } else shaft = 0;
     // 렌즈 플레어 세기: 해가 화면 안에 있고 가려지지 않았을 때만

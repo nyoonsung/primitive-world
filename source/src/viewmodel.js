@@ -4,6 +4,9 @@ import { WEAPONS } from './actors.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+const BOW_L = [0.3, 0.1, -0.25];   // 활 쥔 왼팔 회전 (자세·조준 계산이 같은 값을 쓴다)
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, -1), _Y = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion();
+const BOW_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.05, 0.42, -0.3));   // 활은 위쪽을 오른쪽으로 살짝 눕힌다
 export class ViewModel {
   constructor(camera) {
     this.cam = camera; this.g = new THREE.Group(); this.g.visible = false; camera.add(this.g);
@@ -14,6 +17,30 @@ export class ViewModel {
     this.mats = { skin, wrap, fur };
     this.R = this.makeArm(1); this.L = this.makeArm(-1); this.g.add(this.R, this.L);
     this.item = null; this.off = null; this.t = 0;
+    // 투석끈: 손가락에 건 두 가닥 끈 + 가죽 주머니 + 돌 (손에서 늘어져 흔들린다)
+    {
+      const g = new THREE.Group(), cordM = new THREE.MeshStandardMaterial({ color: 0x7a5a38, roughness: 0.95 }), leather = new THREE.MeshStandardMaterial({ color: 0x5a3820, roughness: 0.85 }), rock = new THREE.MeshStandardMaterial({ color: 0x8a8580, roughness: 0.9 });
+      for (const sx of [-1, 1]) { const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(sx * 0.012, -0.075, 0.004), new THREE.Vector3(sx * 0.03, -0.16, 0)]); g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 10, 0.0035, 5), cordM)); }
+      const pouch = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65), leather); pouch.scale.set(0.045, 0.03, 0.035); pouch.position.y = -0.16; g.add(pouch);
+      const st = new THREE.Mesh(new THREE.IcosahedronGeometry(0.024, 1), rock); st.position.y = -0.16; st.scale.set(1, 0.85, 0.95); g.add(st); this.slingStone = st;
+      g.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+      g.visible = false; this.g.add(g); this.sling = g;
+    }
+    // 활: 손잡이 + 휜 두 활대 + 당기면 늘어나는 시위 + 화살 (활 좌표: Y=위, -Z=앞)
+    {
+      const g = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.7 }), grip = new THREE.MeshStandardMaterial({ color: 0x4a2f1c, roughness: 0.95 });
+      const H = 0.34, B = 0.085, pts = []; for (let i = 0; i <= 16; i++) { const y = -H + 2 * H * i / 16, t = Math.abs(y) / H; pts.push(new THREE.Vector3(0, y, B * t * t - 0.012 * (1 - t))); }
+      const limb = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.011, 7);
+      // 활대는 가운데가 두껍고 끝이 가늘게
+      const pa = limb.attributes.position, c0 = new THREE.Vector3(); for (let i = 0; i < pa.count; i++) { const y = pa.getY(i), t = Math.min(1, Math.abs(y) / H), k = 1.35 - t * 0.75; c0.set(0, y, B * t * t - 0.012 * (1 - t)); pa.setXYZ(i, c0.x + (pa.getX(i) - c0.x) * k, y, c0.z + (pa.getZ(i) - c0.z) * k); }
+      limb.computeVertexNormals(); g.add(new THREE.Mesh(limb, wood));
+      const gr = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.11, 10), grip); gr.position.z = -0.012; g.add(gr);
+      for (const sy of [-1, 1]) { const n = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 5), grip); n.position.set(0, sy * H, B); g.add(n); }
+      const strM = new THREE.MeshBasicMaterial({ color: 0xe6dcc8 }); this.str = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 1, 4), strM); g.add(m); return m; });
+      this.bowH = H; this.bowB = B;
+      g.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+      g.visible = false; this.g.add(g); this.bowG = g;
+    }
   }
   // 팔 하나: 손잡이를 감아쥔 손 (손잡이 축 = 손 프레임의 Y) + 가늘어지는 팔뚝 + 손목 가죽 감개 + 털 소매
   makeArm(side) {
@@ -57,27 +84,76 @@ export class ViewModel {
     return A;
   }
   // 들고 있는 것 복제해서 손에 쥐어 준다 (재질은 원본과 공유 → 금속 색도 같다)
+  // 무기 모양을 직접 재서(길이 방향·머리 쪽·활의 휜 방향) 손에 맞춰 쥔다 — 모델마다 축이 달라도 항상 제대로
+  fit(hold, c, cfg, hand) {
+    const r = new THREE.Group(), p = new THREE.Group(); p.add(c); r.add(p); hold.add(r); c.scale.multiplyScalar(cfg.scale || 1);
+    c.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(c.matrixWorld).invert(), M = new THREE.Matrix4(), v = new THREE.Vector3(), P = [];
+    c.traverse(o => { if (!o.isMesh) return; M.multiplyMatrices(inv, o.matrixWorld).premultiply(c.matrix); const pa = o.geometry.attributes.position, st = Math.max(1, Math.floor(pa.count / 1500)); for (let i = 0; i < pa.count; i += st) { v.fromBufferAttribute(pa, i).applyMatrix4(M); P.push(v.x, v.y, v.z); } });
+    if (!P.length) return;
+    if (cfg.pca) {            // 대각선으로 놓인 모델(활 등): 주성분(가장 긴 방향)을 손잡이 축(Y)으로 세운다
+      const n = P.length / 3, m = [0, 0, 0]; for (let i = 0; i < P.length; i++) m[i % 3] += P[i] / n;
+      const C = [0, 0, 0, 0, 0, 0, 0, 0, 0]; for (let i = 0; i < P.length; i += 3) { const d = [P[i] - m[0], P[i + 1] - m[1], P[i + 2] - m[2]]; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a * 3 + b] += d[a] * d[b]; }
+      let e = new THREE.Vector3(0.3, 1, 0.1); for (let it = 0; it < 40; it++) e.set(C[0] * e.x + C[1] * e.y + C[2] * e.z, C[3] * e.x + C[4] * e.y + C[5] * e.z, C[6] * e.x + C[7] * e.y + C[8] * e.z).normalize();
+      if (e.y < 0) e.negate();
+      p.quaternion.setFromUnitVectors(e, new THREE.Vector3(0, 1, 0));
+      for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyQuaternion(p.quaternion); P[i] = v.x; P[i + 1] = v.y; P[i + 2] = v.z; }
+    }
+    let y0 = 1e9, y1 = -1e9; for (let i = 1; i < P.length; i += 3) { y0 = Math.min(y0, P[i]); y1 = Math.max(y1, P[i]); }
+    const L = y1 - y0 || 0.1;
+    const band = (lo, hi) => { let x = 0, z = 0, n = 0; for (let i = 0; i < P.length; i += 3) { const t = (P[i + 1] - y0) / L; if (t >= lo && t <= hi) { x += P[i]; z += P[i + 2]; n++; } } return n ? [x / n, z / n] : [0, 0]; };
+    let ax, dir;
+    if (cfg.curve) {          // 활: 손잡이(가운데)와 양 끝(시위 쪽)의 차이 = 시위 방향 → 나를 향하게
+      const mid = band(0.42, 0.58), tip = (() => { const a = band(0, 0.1), b2 = band(0.9, 1); return [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2]; })();
+      ax = mid; dir = [tip[0] - mid[0], tip[1] - mid[1]];
+    } else {                  // 도끼·곡괭이 등: 자루(아래쪽) 중심을 손 축에, 머리 쪽 덩어리 방향을 앞으로
+      ax = band(0, 0.3); const hd = band(0.75, 1); dir = [hd[0] - ax[0], hd[1] - ax[1]];
+    }
+    p.position.set(-ax[0], -(y0 + L * cfg.grip), -ax[1]);
+    // 원하는 방향(팔 좌표) → 손 좌표로 바꿔 Y축 둘레로 돌려 맞춘다
+    const want = new THREE.Vector3(...(cfg.face || [0, 0, -1])).applyQuaternion(hand.quaternion.clone().invert());
+    if (Math.hypot(dir[0], dir[1]) > 1e-4 && Math.hypot(want.x, want.z) > 1e-4) r.rotation.y = Math.atan2(want.x, want.z) - Math.atan2(dir[0], dir[1]);
+    r.rotation.y += cfg.roll || 0;
+  }
   sync(player) {
     const k = player.weapon, bow = k === 'bow';
-    const clone = (src) => { const c = src.clone(true); c.visible = true; c.traverse(o => { o.layers.set(0); if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } }); return c; };
+    const clone = (src) => { const c = src.clone(true); c.visible = true; c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.set(1, 1, 1); c.traverse(o => { o.visible = true; o.layers.set(0); if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } }); return c; };
+    const aim = (hand, d, eul) => { const v = new THREE.Vector3(...d).normalize(); if (eul) v.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...eul)).invert()); hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v); return v; };
+    const toArm = (d, eul) => new THREE.Vector3(...d).applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...eul)).invert()).toArray();
     if (k !== this.item) {
-      this.item = k; const h = this.R.userData.hold; h.clear();
+      this.item = k; const h = this.R.userData.hold, hand = this.R.userData.hand; h.clear();
+      // 손 축(=손잡이) 방향, 쥐는 위치(아래에서부터 비율), 머리를 향할 방향
+      const C = {
+        fist: { dir: [0, 0.42, -0.91] },
+        club: { dir: [-0.42, 0.78, -0.46], grip: 0.12, scale: 1.15 },
+        axe: { dir: [-0.42, 0.78, -0.46], grip: 0.1, scale: 1.1, face: [0, 0, -1] },
+        pick: { dir: [-0.42, 0.78, -0.46], grip: 0.1, scale: 1.1, face: [0, 0, -1] },
+        sword: { dir: [-0.38, 0.8, -0.46], grip: 0.06, scale: 1.15 },
+        dagger: { dir: [-0.38, 0.8, -0.46], grip: 0.12, scale: 1.25 },
+        spear: { dir: [-0.12, 0.28, -0.95], grip: 0.38, scale: 0.9 },
+        sling: { dir: [0.1, -0.95, -0.3], grip: 0.97, scale: 1.4 },
+      }[k] || { dir: [-0.42, 0.78, -0.46], grip: 0.12, scale: 1.15 };
+      aim(hand, C.dir); this.cfgR = C;
       const src = player.weapons[k];
-      // 3인칭 무기는 몸 비율(1.8배 축소)에 맞춰져 있다 → 손 크기에 맞게 키운다
-      if (src && k !== 'fist' && !bow) { const c = clone(src); c.scale.multiplyScalar({ spear: 0.95, axe: 1.0, pick: 1.05, club: 1.1 }[k] || 1.2); h.add(c); }
-      // 손 축보다 앞으로 더 눕혀 들어야 화면 앞쪽으로 뻗는다 (창은 거의 수평으로 겨눈다)
-      const T = { spear: [-0.5, 0, 0.1], axe: [0.25, -0.45, 0.4], pick: [0.22, -0.35, 0.4], club: [0.28, 0, 0.38], dagger: [0.12, 0, 0.4], sword: [0.22, 0, 0.36], sling: [-0.1, 0, 0.4] }[k] || [0.2, 0, 0.4];
-      h.rotation.set(T[0], T[1], T[2]); h.position.set(0, 0, 0);
-      if (k === 'spear') h.position.y = -0.3;
+      if (src && k !== 'fist' && !bow && k !== 'sling') this.fit(h, clone(src), C, hand);
     }
     const o = bow ? 'bow' : player.offhand;
     if (o !== this.off) {
-      this.off = o; const h = this.L.userData.hold; h.clear();
+      this.off = o; const h = this.L.userData.hold, hand = this.L.userData.hand; h.clear();
       const src = o === 'bow' ? player.weapons.bow : o === 'shield' ? player.shield : o === 'torch' ? player.torch : null;
-      if (src) { const c = clone(src); if (o !== 'shield') c.scale.multiplyScalar(1.2); h.add(c); }
-      h.position.set(0, 0, 0); h.rotation.set(0, 0, 0);
-      if (o === 'bow') { h.rotation.set(1.05, -Math.PI / 2 + 0.7, 0.25); if (h.children[0]) h.children[0].position.y -= 0.3; }   // 활은 세워서 옆날로, 가운데를 쥔다                     // 활은 세워 쥔다(가운데가 손잡이)
-      else if (o === 'shield') { h.rotation.set(1.15, 1.35, 0); h.position.set(-0.05, 0, 0.02); }   // 방패는 팔뚝에 세운다
+      if (o === 'bow') { aim(hand, _Y.clone().applyQuaternion(BOW_Q).toArray(), BOW_L); }   // 활: 세워 쥐고, 시위가 나를 향하게
+      else if (o === 'torch') { aim(hand, [0.25, 0.85, -0.45]); if (src) this.fit(h, clone(src), { grip: 0.25, scale: 1.2 }, hand); }
+      else if (o === 'shield') { aim(hand, [0, 0.42, -0.91]); if (src) { const c = clone(src); h.add(c); h.rotation.set(1.15, 1.35, 0); h.position.set(-0.05, 0, 0.02); } }
+      else aim(hand, [0, 0.42, -0.91]);
+      if (o !== 'shield') { h.rotation.set(0, 0, 0); h.position.set(0, 0, 0); }
+    }
+    // 화살: 활을 당길 때 시위에 건다
+    if (!this.arrow) {
+      const g = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.8 }), stone = new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.5, metalness: 0.2 }), fea = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, roughness: 1, side: THREE.DoubleSide });
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.7, 6), wood); sh.rotation.x = Math.PI / 2; g.add(sh);
+      const tp = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 5), stone); tp.rotation.x = -Math.PI / 2; tp.position.z = -0.37; g.add(tp);
+      for (let i = 0; i < 3; i++) { const f = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.09), fea); f.position.z = 0.3; f.rotation.set(Math.PI / 2, 0, i * 2.094); f.translateX(0.012); g.add(f); }
+      g.visible = false; this.bowG.add(g); this.arrow = g;
     }
   }
   update(dt, player, on) {
@@ -90,6 +166,7 @@ export class ViewModel {
     let rx = 0.3 + bobX, ry = -0.33 + bobY, rz = -0.55, ax = 0.2, ay = 0.25, az = -0.1;
     let lx = -0.28 + bobX, ly = -0.33 + bobY, lz = -0.55, lax = 0.12, lay = -0.15, laz = 0;
     const fist = player.weapon === 'fist';
+    if (player.weapon === 'sling') { ry += 0.19; rx -= 0.06; ax -= 0.1; }
     if (fist) { ry += 0.03; ly += 0.03; }
     // 공격
     if (player.atkT >= 0) {
@@ -113,8 +190,35 @@ export class ViewModel {
     // 활: 왼손이 활을 앞으로, 오른손이 시위를 당긴다
     if (W.style === 'bow') {
       const ch = Math.max(player.charge || 0, player.aim || 0);
-      rx = 0.06 + bobX; ry = -0.13 + bobY - ch * 0.02; rz = -0.5 + ch * 0.26; ax = 0.25; ay = 0.3; az = 0.5;
-      lx = -0.17 + bobX * 0.5; ly = -0.1 + bobY; lz = -0.9; lay = 0.05; lax = 0.32; laz = -0.3;
+      lx = -0.13 + bobX * 0.5; ly = -0.1 + bobY; lz = -0.58; lax = BOW_L[0]; lay = BOW_L[1]; laz = BOW_L[2];
+      // 오른손은 시위 가운데(당긴 만큼 뒤로)를 잡는다
+      this._draw = lerp(this._draw || 0, ch * 0.18, Math.min(1, dt * 10));
+      _v.set(0.0, -0.01, this.bowB + this._draw + 0.03).applyQuaternion(BOW_Q).add(this.L.position);
+      rx = _v.x + 0.02; ry = _v.y - 0.025; rz = _v.z; ax = 0.55; ay = 0.35; az = 0.75;
+    }
+    if (this.bowG) {
+      const on3 = W.style === 'bow'; this.bowG.visible = on3;
+      if (on3) {
+        this.bowG.position.copy(this.L.position); this.bowG.quaternion.copy(BOW_Q);
+        const H = this.bowH, B = this.bowB, nz = B + (this._draw || 0);
+        for (let i = 0; i < 2; i++) { const s2 = this.str[i]; _v.set(0, i ? -H : H, B); _w.set(0, 0, nz).sub(_v); const L2 = _w.length(); s2.scale.set(1, L2, 1); s2.position.copy(_v).addScaledVector(_w, 0.5); s2.quaternion.setFromUnitVectors(_Y, _w.normalize()); }
+        const ch = Math.max(player.charge || 0, player.aim || 0);
+        this.arrow.visible = ch > 0.05;
+        if (this.arrow.visible) {   // 화살은 조준점(화면 가운데 먼 곳)을 향한다
+          _w.set(0, 0, -30).sub(this.bowG.position).applyQuaternion(_q.copy(BOW_Q).invert()).normalize(); _v.set(0.014, 0.004, nz);
+          this.arrow.position.copy(_v).addScaledVector(_w, 0.35); this.arrow.quaternion.setFromUnitVectors(_z, _w);
+        }
+      }
+    }
+    if (this.sling) {
+      const on2 = player.weapon === 'sling'; this.sling.visible = on2;
+      if (on2) {
+        let sw = Math.sin(this.t * 2.3) * 0.12 + bobX * 4, sx = Math.sin(this.t * 1.7) * 0.08 - mv * 0.15, wh = 0;
+        if (player.atkT >= 0) { const u = Math.min(1, player.atkT / Math.max(0.2, player.atkDur || 0.5)); wh = u < 0.7 ? u / 0.7 * Math.PI * 3 : 0; this.slingStone.visible = u < 0.55; }
+        else this.slingStone.visible = true;
+        this.sling.position.copy(this.R.position); this.sling.position.y += 0.015;
+        this.sling.rotation.set(sx - wh, 0, sw);
+      }
     }
     // 막기: 왼손(방패)을 가운데로
     if (player.blocking) { lx = -0.1; ly = -0.18; lz = -0.45; lay = 0.6; }

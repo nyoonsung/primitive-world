@@ -393,7 +393,7 @@ export class Player {
     this.torchFlame = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 6), new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.torchFlame.position.y = 0.75 / 1.8 * 0.72; this.torch.add(this.torchFlame);
     this.torch.visible = false; this.lhand.add(this.torch);
-    this.torchLight = new THREE.PointLight(0xff9a40, 0, 18, 1.5); this.root.add(this.torchLight); this.torchLight.position.set(0.3, 2.1, 0.4);
+
     this.arrowNock = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.42, 4), new THREE.MeshStandardMaterial({ color: 0xd8c090 }));
     this.arrowNock.visible = false; this.hand.add(this.arrowNock);
 

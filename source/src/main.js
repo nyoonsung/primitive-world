@@ -232,7 +232,7 @@ function setupWorld() {
   quality.renderer = renderer; world = new World(scene, quality, G.tex);
   G.world = world;
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
-  builds = new Builds(G); G.builds = builds;
+  builds = new Builds(G); G.builds = builds; builds.setLightCount(PR().lights);
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
     player: () => player, openSheet: (html, m) => { G.modal = m || 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); const c = $('closeM'); if (c) c.onclick = closeModal; } });
   Sea.init(G, { scene, fx, sfx, world, player: () => player, toast: (...a) => toast(...a), groundAt: (x, z) => builds.groundAt(x, z, 99), onWin: () => { checkQuest(); startEnding(); } });
@@ -268,20 +268,43 @@ function setupPost() {
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
 }
 // ---------- 설정 (기기에 저장)
-const SET = Object.assign({ res: 'auto', sharp: true, post: 'auto', shadows: true, grass: -1, fov: 62, sens: 1, vol: 1 }, (() => { try { return JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { return {}; } })());
+const SET = Object.assign({ preset: 'auto', res: 'auto', sharp: true, post: 'auto', shadows: true, grass: -1, fov: 62, sens: 1, vol: 1 }, (() => { try { return JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { return {}; } })());
+// 그래픽 카드 등급 추정 (WebGL 렌더러 이름): 외장 = 최고, 내장·애플 = 균형, 휴대폰·저가 = 성능
+const GPU = (() => { try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return ''; } })();
+function autoTier() {
+  const g = GPU.toLowerCase();
+  if (coarse || /mali|adreno|powervr|apple gpu|swiftshader|llvmpipe|software|microsoft basic/.test(g)) return 'perf';
+  if (/rtx|gtx [1-9]\d{2,3}|geforce|radeon rx|radeon pro|arc a|quadro|rx \d{4}/.test(g) && !/mx\d{3}|radeon\(tm\) graphics|vega \d graphics/.test(g)) return 'high';
+  return 'balanced';
+}
+// 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
+const PRESETS = {
+  high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 2, grass: 52, treeLod: 60, lights: 4 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 3, grass: 38, treeLod: 46, lights: 3 },
+  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 4, grass: 24, treeLod: 34, lights: 2 },
+};
+const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
+function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
+G.PR = PR; G.GPU = GPU;
 function saveSet() { try { localStorage.setItem('primalwild.settings', JSON.stringify(SET)); } catch (e) { } }
 function applySettings() {
   setVolume(SET.vol);
   if (SET.res !== 'auto') { DR.scale = SET.res; renderer.setPixelRatio(Math.max(0.5, prCap() * SET.res)); } else { DR.scale = 1; renderer.setPixelRatio(prCap()); }
   if (SET.post === 'on') quality.noPost = false;
+  const p = PR();
+  try { builds.setLightCount(p.lights); } catch (e) { }   // 픽셀마다 계산하는 불빛 수 (바꿀 때 한 번만 셰이더 재컴파일)
+  if (world) {
+    const ss = world.sun.shadow; if (ss.mapSize.x !== p.shadow) { ss.mapSize.set(p.shadow, p.shadow); if (ss.map) { ss.map.dispose(); ss.map = null; } }
+    for (const c of world.cullers || []) if (c.lod) c.lodDist = p.treeLod;
+  }
   const sh = SET.shadows && quality.shadows;
   if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; if (world) { world.sun.castShadow = sh; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(mt => mt.needsUpdate = true); }); } renderer.shadowMap.needsUpdate = true; }
-  if (world && world.grassField) world.grassField.setR(SET.grass < 0 ? (quality.low ? 26 : 52) : [0, 26, 52][SET.grass]);
+  if (world && world.grassField) world.grassField.setR(SET.grass < 0 ? Math.min(p.grass, quality.low ? 26 : 52) : [0, 26, 52][SET.grass]);
 }
 G.SET = SET; G.applySettings = applySettings;
 // 동적 해상도: 프레임이 밀리면 렌더 해상도를 낮추고, 여유가 생기면 되돌린다 (대형 게임의 Dynamic Resolution)
 const DR = { ema: 1 / 60, scale: 1, t: 0, last: performance.now() };
-function prCap() { return Math.min(devicePixelRatio, SET.res === 1 ? 2 : quality.low ? (quality.mid ? 1.25 : 1) : 1.5); }
+function prCap() { return Math.min(devicePixelRatio, SET.res === 1 ? 2 : Math.min(PR().pr, quality.low ? (quality.mid ? 1.25 : 1) : 1.5)); }
 function dynRes() {
   if (navigator.webdriver || SET.res !== 'auto') return; // 자동 테스트·해상도 고정이면 끔
   const now = performance.now(), ft = Math.min(0.2, (now - DR.last) / 1000); DR.last = now;
@@ -316,7 +339,7 @@ function renderFrame() {
   fpHead();
   if (world) { world.bakeSky(renderer); world.cull(camera); cullActors(); }
   // 그림자 지도는 매 프레임 다시 그리지 않는다 (PC 2프레임, 터치 3프레임마다) — 그림자 패스가 나무 수만 그루를 한 번 더 그리기 때문
-  if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % (coarse ? 3 : 2) === 0; }
+  if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % PR().shEvery === 0; }
   if (G.ambient && G.player) {
     const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
     if (!quality.low || quality.mid) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
@@ -324,7 +347,7 @@ function renderFrame() {
   dynRes();
   if (G.player) { camera.updateMatrixWorld(); FOCUS.value.copy(G.player.pos).setY(G.player.pos.y + 1.1).applyMatrix4(camera.matrixWorldInverse); }
   // 고화질: 햇살 줄기·빛 번짐 후처리 / 저사양: 바로 그림
-  const usePost = world && (SET.post === 'on' || (SET.post === 'auto' && (!quality.low || quality.mid) && !quality.noPost));
+  const usePost = world && (SET.post === 'on' || (SET.post === 'auto' && PR().post > 0 && (!quality.low || quality.mid) && !quality.noPost));
   if (usePost && !post) { try { post = new Post(renderer, quality.low); } catch (e) { quality.noPost = true; } }
   if (post && usePost) {
     if (renderer.toneMapping !== THREE.NoToneMapping) renderer.toneMapping = THREE.NoToneMapping;
@@ -334,7 +357,7 @@ function renderFrame() {
       sunWorld: moonUp ? world.skyU.moonDir.value : world.skyU.sunDir.value,
       sunCol: moonUp ? new THREE.Color(0.35, 0.45, 0.7) : world.sun.color,
       exposure: renderer.toneMappingExposure, shaft: moonUp ? 0.3 : (1 - night) * (0.8 + golden * 1.5), bloom: 0.22 + night * 0.12, time: performance.now() / 1000,
-      flare: moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: 0.16 + night * 0.28, golden, night, ca: 0.012, sharp: SET.sharp ? 0.35 + (1 - DR.scale) * 0.9 : 0,
+      flare: PR().post < 2 ? 0 : moonUp ? 0 : (1 - night) * (0.55 + golden * 0.6), streak: PR().post < 2 ? 0 : 0.16 + night * 0.28, golden, night, ca: PR().post < 2 ? 0 : 0.012, lite: PR().post < 2, sharp: SET.sharp ? 0.35 + (1 - DR.scale) * 0.9 : 0,
     });
   } else {
     if (renderer.toneMapping !== THREE.ACESFilmicToneMapping) renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -362,7 +385,14 @@ function resetRun() {
 }
 function startGame(charId, save) {
   goFull(); G.vm = vm; setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
-  setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
+  setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);
+  // 동물·무기 모델과 1인칭 손 셰이더도 미리 컴파일: 처음 마주칠 때 화면이 멈칫하는 걸 막는다
+  setTimeout(() => { try {
+    const grp = new THREE.Group(); for (const k in G.models) { const o = G.models[k]; if (o && !o.parent) grp.add(o); }
+    const vg = vm.g, vv = []; vg.traverse(o => { vv.push([o, o.visible]); o.visible = true; }); grp.add(vg);
+    const back = () => { for (const c of [...grp.children]) grp.remove(c); camera.add(vg); for (const [o, v] of vv) o.visible = v; };
+    renderer.compileAsync(grp, camera, scene).then(back, back);
+  } catch (e) { console.warn(e); } }, 1500);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
   player = new Player(scene, G.models, charId); G.player = player; player.groundFn = (x, z, y) => builds.groundAt(x, z, y);
@@ -1168,7 +1198,9 @@ function step(dt) {
   if (G.stamT <= 0) G.st = Math.min(G.maxSt, G.st + 26 * dt * (G.hunger < 20 ? 0.5 : 1));
   G.st = Math.max(0, G.st);
   // 횃불 빛
-  player.torchLight.intensity = player.offhand === 'torch' ? (6 + G.night * 22) * (OFFHANDS[player.offItem]?.light || 1) * (0.85 + Math.random() * 0.15) : 0;
+  builds.extra.length = 0;   // 손 횃불·화산 빛도 같은 불빛 묶음에서 나눠 쓴다
+  if (player.offhand === 'torch') { const t = TORCH_L; t.x = P.x + Math.sin(player.root.rotation.y) * 0.4; t.y = P.y + 2.1; t.z = P.z + Math.cos(player.root.rotation.y) * 0.4; t.i = (6 + G.night * 22) * (OFFHANDS[player.offItem]?.light || 1); builds.extra.push(t); }
+  if (world.volcLight && Math.hypot(world.volcLight.x - P.x, world.volcLight.z - P.z) < 90) builds.extra.push(world.volcLight);
 
   // --- 월드
   world.updateNodes(dt);
@@ -1487,6 +1519,7 @@ function openSettings() {
   $('sheet').innerHTML = `<h2 class="disp">설정</h2>
     <div class="setg">
       <label>시점</label><div class="seg" data-k="fp"><button class="btn ${fpMode ? '' : 'pri'}" data-v="0">3인칭</button><button class="btn ${fpMode ? 'pri' : ''}" data-v="1">1인칭</button></div>
+      <label>화질 프리셋</label>${seg('preset', [['auto', '자동'], ['high', '최고'], ['balanced', '균형'], ['perf', '성능']])}
       <label>해상도</label>${seg('res', [['auto', '자동'], [1, '100%'], [0.85, '85%'], [0.7, '70%'], [0.5, '50%']])}
       <label>선명하게</label>${seg('sharp', [[true, '켬'], [false, '끔']])}
       <label>화면 효과</label>${seg('post', [['auto', '자동'], ['on', '켬'], ['off', '끔']])}
@@ -1496,7 +1529,7 @@ function openSettings() {
       <label>${coarse ? '터치' : '마우스'} 감도</label>${rng('sens', 0.4, 2.5, 0.1, F.sens)}
       <label>소리 크기</label>${rng('vol', 0, 1, 0.05, F.vol)}
     </div>
-    <p class="sub" style="margin-top:10px">해상도 '자동'은 버벅일 때만 잠깐 낮추고 곧 되돌린다. 화면이 흐리게 느껴지면 100%로, 버벅이면 85·70%나 그림자 끄기를 써 보자.</p>
+    <p class="sub" style="margin-top:10px">프리셋 '자동'은 그래픽 카드를 보고 고른다 (지금: ${({ high: '최고', balanced: '균형', perf: '성능' })[autoTier()]}). 해상도 '자동'은 버벅일 때만 잠깐 낮추고 곧 되돌린다. 화면이 흐리게 느껴지면 100%로, 버벅이면 85·70%나 그림자 끄기를 써 보자.</p>
     <div class="row"><button class="btn pri" id="closeM">닫기</button></div>`;
   const parse = (v) => v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
   $('sheet').querySelectorAll('.seg').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => {

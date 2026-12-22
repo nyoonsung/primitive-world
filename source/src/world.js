@@ -1050,7 +1050,7 @@ export class World {
     this.lavaMat = new THREE.MeshStandardMaterial({ color: 0xff5a10, emissive: 0xff4a00, emissiveIntensity: 2.2, roughness: 0.6 });
     const lava = new THREE.Mesh(new THREE.CircleGeometry(8.5, 32), this.lavaMat); lava.rotation.x = -Math.PI / 2; lava.position.set(VOLC.x, vy + 0.6, VOLC.z); this.scene.add(lava);
     this.lava = { x: VOLC.x, z: VOLC.z, y: vy + 0.6, r: 8 };
-    const ll = new THREE.PointLight(0xff5a20, 60, 50, 1.4); ll.position.set(VOLC.x, vy + 4, VOLC.z); this.scene.add(ll);
+    this.volcLight = { x: VOLC.x, y: vy + 4, z: VOLC.z, i: 60, d: 50, pri: 2, c: 0xff5a20 };   // 화산 빛은 가까이 갔을 때만 불빛 묶음에서 빌린다
     // 해변 선착장 (카누를 만드는 곳)
     this.dock = { x: 20, z: 172 };
     const plankM = new THREE.MeshStandardMaterial({ color: 0x8a6038, roughness: 0.9 });

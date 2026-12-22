@@ -121,7 +121,8 @@ export class Builds {
     this.ghostRing = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.5, 20), this.mats.ghostOk); this.ghostRing.visible = false; this.scene.add(this.ghostRing);
     // 고정 광원 풀 (재컴파일 방지)
     this.lights = [];
-    for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xff8a3a, 0, 24, 1.6); this.scene.add(l); this.lights.push(l); }   // 가까운 불빛만 (픽셀마다 계산되는 광원 수를 줄인다)
+    this.extra = []; this.lightN = 3;
+    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xff8a3a, 0, 24, 1.6); l.visible = i < 3; this.scene.add(l); this.lights.push(l); }   // 가까운 불빛만 (픽셀마다 계산되는 광원 수를 줄인다)
     this.ray = new THREE.Raycaster();
     this.time = 0;
   }
@@ -522,9 +523,10 @@ export class Builds {
     for (const pl of this.places) if (pl.kind === kind) { const d = Math.hypot(pl.x - x, pl.z - z); if (d < bd) { bd = d; best = pl; } }
     return best;
   }
+  setLightCount(n) { n = Math.max(1, Math.min(4, n | 0)); if (n === this.lightN) return; this.lightN = n; this.lights.forEach((l, i) => l.visible = i < n); }
   update(dt, night, P) {
     this.time += dt;
-    const lightsrc = [];
+    const lightsrc = this.extra.slice();
     for (const pl of this.places) {
       if (pl.kind === 'fire') { pl.update(dt, this.time, night, Math.hypot(pl.x - P.x, pl.z - P.z) < 60 ? this.g.fx : null); if (pl.lit) lightsrc.push({ x: pl.x, y: pl.y + 1.4, z: pl.z, i: pl.strength * (22 + night * 45), d: 10 + pl.R * 1.6 }); }
       else if (pl.kind === 'torch') { pl.flame.scale.setScalar(0.4 + Math.random() * 0.1); lightsrc.push({ x: pl.x, y: pl.y + 2.0, z: pl.z, i: 6 + night * 20, d: 14 }); }
@@ -538,7 +540,7 @@ export class Builds {
     }
     lightsrc.sort((a, b) => (b.pri || 0) - (a.pri || 0) || Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z));
     const fl = 0.85 + Math.sin(this.time * 13) * 0.08 + Math.sin(this.time * 7.3) * 0.07;
-    this.lights.forEach((l, i) => { const s = lightsrc[i]; if (s) { l.position.set(s.x, s.y, s.z); l.intensity = s.i * fl; l.distance = s.d; } else l.intensity = 0; });
+    this.lights.forEach((l, i) => { const s = i < this.lightN && lightsrc[i]; if (s) { l.color.setHex(s.c || 0xff8a3a); l.position.set(s.x, s.y, s.z); l.intensity = s.i * fl; l.distance = s.d; } else l.intensity = 0; });
   }
   fears() {
     const out = [];
