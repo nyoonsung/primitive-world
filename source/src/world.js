@@ -291,7 +291,7 @@ function makeBerries() {
     const a = c * 2.39 + rr(), el = (rr() * 0.8 - 0.15) * Math.PI / 2;
     const cx = Math.cos(el) * Math.cos(a) * 0.74, cy = 0.5 + Math.sin(el) * 0.5, cz = Math.cos(el) * Math.sin(a) * 0.74;
     for (let b = 0; b < 3 + (c % 3); b++) {
-      const g = new THREE.IcosahedronGeometry(0.04 + rr() * 0.016, 1);
+      const g = new THREE.IcosahedronGeometry(0.044 + rr() * 0.016, 0);
       g.translate(cx + (rr() - 0.5) * 0.08, cy + (rr() - 0.5) * 0.08 - b * 0.02, cz + (rr() - 0.5) * 0.08); parts.push(g);
     }
   }
@@ -551,7 +551,7 @@ export class World {
   // ---------- 지형
   buildTerrain() {
     this.envI = { value: 0.6 };
-    const size = 420, seg = this.q.low ? 200 : 300;
+    const size = 420, seg = this.q.low ? 200 : this.q.high ? 300 : 240;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg); geo.rotateX(-Math.PI / 2);
     const p = geo.attributes.position, N = p.count;
     const col = new Float32Array(N * 3), w0 = new Float32Array(N * 4), w1 = new Float32Array(N * 2);
@@ -805,7 +805,7 @@ export class World {
       tm.onBeforeCompile = (sh) => camFadeFrag(sh, '0.8', '2.6');
       tm.customProgramCacheKey = () => 'trunk-fade';
     }
-    for (const k in this.im) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'herb'; m.receiveShadow = true; this.scene.add(m); }
+    for (const k in this.im) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'herb' && k !== 'berry'; m.receiveShadow = true; this.scene.add(m); }
     this.im.oak.castShadow = this.im.pine.castShadow = true;
     if (this.q.low) this.im.fiber.castShadow = false;
     for (const k of ['pine', 'oak', 'bush', 'rock', 'stone', 'herb']) this.im[k].material.envMapIntensity = 0.35; this.im.berry.material.envMapIntensity = 0.8;
@@ -946,7 +946,13 @@ export class World {
         this.scene.add(lod);
       }
       let lod2 = null;
-      if (lod) {
+      if (k === 'rock') {   // 먼 바위: 같은 모양을 성긴 구로 (320 → 80 삼각형)
+        const rb = new THREE.IcosahedronGeometry(1, 1); rb.deleteAttribute('normal'); rb.deleteAttribute('uv'); const rg = jitter(mergeVertices(rb), 0.28, 5);
+        const p = rg.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        lod = new THREE.InstancedMesh(rg, im.material, im.count); lod.count = 0;
+        if (im.instanceColor) lod.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
+        this.scene.add(lod);
+      } else if (lod) {
         lod2 = new THREE.InstancedMesh(blobTree(k, im.geometry), farLeafMat(k), im.count); lod2.count = 0;
         if (im.instanceColor) lod2.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
         this.scene.add(lod2);

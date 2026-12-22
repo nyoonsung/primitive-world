@@ -291,6 +291,8 @@ const PRESETS = {
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
 function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
 G.PR = PR; G.GPU = GPU;
+// 균형·성능 단계: 그림자 표본 5번 → 1번 (하드웨어가 4칸을 섞어 주므로 가장자리는 여전히 부드럽다). 모든 재질의 모든 픽셀에 걸리는 비용이라 효과가 크다
+if (PR().lite) THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise\( gl_FragCoord\.xy \) \* PI2;\s*shadow = \([\s\S]*?\) \* 0\.2;/, 'shadow = texture( shadowMap, vec3( shadowCoord.xy, shadowCoord.z ) );');
 function saveSet() { try { localStorage.setItem('primalwild.settings', JSON.stringify(SET)); } catch (e) { } }
 function applySettings() {
   setVolume(SET.vol);
