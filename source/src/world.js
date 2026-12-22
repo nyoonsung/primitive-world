@@ -75,7 +75,9 @@ export function camFadeFrag(sh, near, far) {
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _m4 = new THREE.Matrix4();
 // 인스턴스 버퍼는 앞쪽 count 개만 GPU 로 보낸다 (전체 배열을 매번 올리면 버스가 막힌다)
 function upl(attr, count) { if (attr.clearUpdateRanges) { attr.clearUpdateRanges(); attr.addUpdateRange(0, Math.max(1, count) * attr.itemSize); } attr.needsUpdate = true; }
+const SHM = new THREE.MeshBasicMaterial({ colorWrite: true });
 export class InstCuller {
+  static proxy = false;   // 균형·성능: 그림자는 레이어 1의 단순한 대역이 드리우고, 본체는 화면에 보일 때만 그린다
   constructor(im, opt = {}) {
     this.im = im; this.n = im.count; this.far = opt.far || 1e9; this.lodDist = opt.lodDist || 0; this.lod = opt.lod || null; this.lod2 = opt.lod2 || null; this.lod2Dist = opt.lod2Dist || 1e9; this.shadowDist = opt.shadowDist || 0;
     this.M = new Float32Array(im.instanceMatrix.array.subarray(0, this.n * 16));
@@ -86,10 +88,11 @@ export class InstCuller {
     this.gs = im.geometry.boundingSphere;
     this.P = new Float32Array(this.n * 4);
     for (let i = 0; i < this.n; i++) this.calc(i);
+    if (InstCuller.proxy && im.castShadow) { im.castShadow = false; const sh = this.sh = new THREE.InstancedMesh(opt.shadowGeo || im.geometry, SHM, Math.min(this.n, 420)); sh.count = 0; sh.frustumCulled = false; sh.castShadow = true; sh.layers.set(1); }
     im.frustumCulled = false;
     im.setMatrixAt = (i, m) => { if (i >= this.n) return; m.toArray(this.M, i * 16); this.calc(i); this.dirty = true; };
     im.setColorAt = (i, c) => { if (!this.C || i >= this.n) return; c.toArray(this.C, i * 3); this.dirty = true; };
-    if (this.lod) { this.lod.frustumCulled = false; this.lod.castShadow = false; this.lod.receiveShadow = true; }
+    if (this.lod) { this.lod.frustumCulled = false; this.lod.castShadow = false; this.lod.receiveShadow = this.im.receiveShadow; }
     if (this.lod2) { this.lod2.frustumCulled = false; this.lod2.castShadow = false; this.lod2.receiveShadow = false; }
   }
   calc(i) {
@@ -105,6 +108,7 @@ export class InstCuller {
     const A = this.im.instanceMatrix.array, AC = this.im.instanceColor ? this.im.instanceColor.array : null;
     const L = this.lod, LA = L ? L.instanceMatrix.array : null, LC = L && L.instanceColor ? L.instanceColor.array : null;
     const L2 = this.lod2, L2A = L2 ? L2.instanceMatrix.array : null, L2C = L2 && L2.instanceColor ? L2.instanceColor.array : null, m2 = this.lod2Dist * this.lod2Dist;
+    const SH = this.sh, SA = SH ? SH.instanceMatrix.array : null, SC = SH ? SH.instanceMatrix.count : 0; let sn = 0; if (SH && !SH.parent) (this.im.parent || SH).add?.(SH);
     let n = 0, ln = 0, l2n = 0;
     for (let i = 0; i < this.n; i++) {
       const p = i * 4, r = this.P[p + 3];
@@ -113,7 +117,8 @@ export class InstCuller {
       if (d2 > (far + r) * (far + r)) continue;
       _sph.center.set(this.P[p], this.P[p + 1], this.P[p + 2]); _sph.radius = r + 1.5;
       // 가까운 것은 화면 밖이어도 그림자를 드리우므로 남긴다
-      if (d2 > 2025 && !_fr.intersectsSphere(_sph)) continue;
+      if (SH && d2 < 1764 && sn < SC) SA.set(this.M.subarray(i * 16, i * 16 + 16), sn++ * 16);
+      if ((SH || d2 > 2025) && !_fr.intersectsSphere(_sph)) continue;
       if (L2 && d2 > m2) { L2A.set(this.M.subarray(i * 16, i * 16 + 16), l2n * 16); if (this.C && L2C) L2C.set(this.C.subarray(i * 3, i * 3 + 3), l2n * 3); l2n++; continue; }   // 먼 나무: 불투명 덩어리 (잎 구멍 판정·겹침이 없어 훨씬 싸다)
       const toLod = L && d2 > l2;
       const dst = toLod ? LA : A, k = toLod ? ln++ : n++;
@@ -121,6 +126,7 @@ export class InstCuller {
       if (this.C) (toLod ? LC : AC)?.set(this.C.subarray(i * 3, i * 3 + 3), k * 3);
       if (!toLod) for (const x of this.X) x.a.array.set(x.src.subarray(i * x.s, i * x.s + x.s), k * x.s);
     }
+    if (SH) { SH.count = sn; upl(SH.instanceMatrix, sn); }
     this.im.count = n; upl(this.im.instanceMatrix, n); if (AC) upl(this.im.instanceColor, n);
     for (const x of this.X) upl(x.a, n);
     if (L) { L.count = ln; upl(L.instanceMatrix, ln); if (LC) upl(L.instanceColor, ln); }
@@ -140,6 +146,10 @@ function cardTree(kind, detail) {
   };
   const card = (base, dir, side, L, W, u0, u1, ao0, ao1) => {
     const b0 = base.clone().addScaledVector(side, -W / 2), b1 = base.clone().addScaledVector(side, W / 2);
+    if (!detail) {   // 중간 거리 나무는 앞면만 그리므로 판의 앞면이 반드시 바깥·위를 보게 한다
+      const o = base.clone().addScaledVector(dir, L * 0.5).sub(C); o.y = kind === 'pine' ? 1.5 : o.y;
+      if (side.clone().cross(dir).dot(o) < 0) { const q = b0.clone(); b0.copy(b1); b1.copy(q); }
+    }
     const t0 = b0.clone().addScaledVector(dir, L), t1 = b1.clone().addScaledVector(dir, L);
     vert(b0, u0, 0, ao0); vert(b1, u0, 1, ao0); vert(t1, u1, 1, ao1);
     vert(b0, u0, 0, ao0); vert(t1, u1, 1, ao1); vert(t0, u1, 0, ao1);
@@ -149,16 +159,16 @@ function cardTree(kind, detail) {
   // 속 채움 (멀리서 비어 보이지 않게, 텍스처의 채워진 구석을 쓴다)
   const core = (g, ao) => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { v3.fromBufferAttribute(p, i); vert(v3, 0.97, 0.95, ao * (0.7 + 0.3 * (v3.y - 1) / 5)); } };
   if (kind === 'pine') {
-    const tiers = detail ? 10 : 6;
+    const tiers = detail ? 10 : 8;
     for (let t = 0; t < tiers; t++) {
-      const k = t / (tiers - 1), y = 1.2 + k * 4.5, R = 2.1 - k * 1.6, n = Math.max(4, Math.round((detail ? 10 : 7) - k * 4));
+      const k = t / (tiers - 1), y = 1.2 + k * 4.5, R = 2.1 - k * 1.6, n = Math.max(4, Math.round((detail ? 10 : 8) - k * 4));
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + t * 0.9 + r() * 0.4;
-        const dir = new THREE.Vector3(Math.cos(a), -0.28 - r() * 0.22 - k * 0.1, Math.sin(a)).normalize();
+        const dir = new THREE.Vector3(Math.cos(a), (detail ? -0.28 : -0.5) - r() * 0.22 - k * (detail ? 0.1 : 0.4), Math.sin(a)).normalize();
         const base = new THREE.Vector3(Math.cos(a) * 0.12, y + r() * 0.25, Math.sin(a) * 0.12);
         const L = R * (0.9 + r() * 0.3), W = L * 0.85;
         for (let c = 0; c < (detail ? 2 : 1); c++) {
-          const roll = (r() - 0.5) * 0.9 + c * 1.25;
+          const roll = (r() - 0.5) * (detail ? 0.9 : 0.35) + c * 1.25;
           const side = new THREE.Vector3().crossVectors(dir, UP).normalize().applyAxisAngle(dir, roll);
           card(base, dir, side, L, W, 0.01, 0.93, 0.5 + k * 0.15, 1.05);
         }
@@ -166,7 +176,7 @@ function cardTree(kind, detail) {
     }
     // 꼭대기 순
     for (const a of [0, 1.57]) { const side = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); card(new THREE.Vector3(0, 5.2, 0), UP, side, 1.4, 0.7, 0.01, 0.93, 0.8, 1.1); }
-    for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(0.85 - i * 0.25, 1.8, 6, 1, true).toNonIndexed(); g.translate(0, 2.0 + i * 1.35, 0); core(g, 0.72); }
+    for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(0.85 - i * 0.25, 1.8, 6, 1, true).toNonIndexed(); g.translate(0, 2.0 + i * 1.35, 0); core(g, detail ? 0.72 : 0.5); }
   } else {
     const n = detail ? 46 : 20;
     for (let i = 0; i < n; i++) {
@@ -200,15 +210,51 @@ const lodPine = () => cardTree('pine', false), lodOak = () => cardTree('oak', fa
 function blobTree(kind, ref) {
   if (!ref.boundingBox) ref.computeBoundingBox(); const bb = ref.boundingBox, h = bb.max.y - bb.min.y, w = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z), y0 = bb.min.y;
   const parts = [];
-  if (kind === 'pine') { for (const [a, b, r] of [[0.0, 0.5, 0.5], [0.3, 0.75, 0.38], [0.55, 1.0, 0.25]]) { const g = new THREE.ConeGeometry(w * r, h * (b - a) * 1.25, 9, 2); g.translate(0, y0 + h * a + h * (b - a) * 0.6, 0); parts.push(g); } }
+  if (kind === 'pine') { for (const [a, b, r] of [[0.0, 0.5, 0.5], [0.3, 0.75, 0.38], [0.55, 1.0, 0.25]]) { const g = new THREE.ConeGeometry(w * r, h * (b - a) * 1.25, 14, 1); g.translate(0, y0 + h * a + h * (b - a) * 0.6, 0); parts.push(g); } }
   else { for (const [x, y, z, r] of [[0, 0.62, 0, 0.36], [0.2, 0.5, 0.08, 0.26], [-0.18, 0.52, -0.1, 0.27], [0.04, 0.8, -0.04, 0.24]]) { const g = new THREE.IcosahedronGeometry(w * r, 1); g.translate(w * x, y0 + h * y, w * z); parts.push(g); } }
   const G = mergeGeometries(parts.map(g => g.index ? g.toNonIndexed() : g)), pa = G.attributes.position, col = new Float32Array(pa.count * 3), c = new THREE.Color(), base = new THREE.Color(kind === 'pine' ? 0x2a4f27 : 0x3e6a2d);
   for (let i = 0; i < pa.count; i++) {
     const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i), n = Math.sin(x * 3.1 + z * 2.3) * Math.cos(y * 2.7 - x) * 0.5;
+    if (kind === 'pine') { const a = Math.atan2(z, x), q = 0.8 + 0.3 * (0.5 + 0.5 * Math.cos(a * 9 + y * 1.7)) + n * 0.12, rr = Math.hypot(x, z) / w; pa.setXYZ(i, x * q, y - rr * h * 0.09 * (q - 0.7) * 3, z * q); }   // 들쭉날쭉한 가지 끝
     if (kind !== 'pine') { const k = 1 + n * 0.18; pa.setXYZ(i, x * k, y0 + h * 0.6 + (y - y0 - h * 0.6) * k, z * k); }
     const t = (y - y0) / h; c.copy(base).multiplyScalar(0.55 + t * 0.42 + n * 0.12); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   G.setAttribute('color', new THREE.BufferAttribute(col, 3)); G.deleteAttribute('uv'); G.computeVertexNormals(); G.computeBoundingSphere(); return G;
+}
+// 꼭짓점 조명: 풀·잎처럼 겹겹이 쌓이는 식물은 해·그림자·모닥불 빛을 꼭짓점에서 한 번만 계산한다.
+// (픽셀마다 계산하면 가려질 잎까지 전부 값을 치른다) 균형·성능 단계에서 켠다.
+export const VLIT = { on: false, mats: [] };
+export function setVertexLit(on) { if (VLIT.on === on) return; VLIT.on = on; for (const m of VLIT.mats) m.needsUpdate = true; }
+export function vertexLit(mat) {
+  const pb = mat.onBeforeCompile, pk = mat.customProgramCacheKey; VLIT.mats.push(mat);
+  mat.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (VLIT.on ? '|vl' : ''); };
+  mat.onBeforeCompile = (sh, rn) => {
+    if (pb) pb(sh, rn); if (!VLIT.on) return;
+    sh.vertexShader = sh.vertexShader.replace('#include <shadowmap_pars_vertex>', `#include <lights_pars_begin>
+      #include <shadowmap_pars_vertex>
+      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+        uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+      #endif
+      varying vec3 vLit;`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+      { vec3 nL = normalize( transformedNormal ); float shv = 1.0;
+        #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+          if ( receiveShadow ) { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; sc.z += directionalLightShadows[ 0 ].shadowBias;
+            if ( sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0 ) shv = textureLod( directionalShadowMap[ 0 ], sc, 0.0 ); }
+        #endif
+        vLit = ambientLightColor;
+        #if NUM_HEMI_LIGHTS > 0
+          vLit += getHemisphereLightIrradiance( hemisphereLights[ 0 ], nL ) * 1.7;   // 하늘 환경광 몫까지
+        #endif
+        #if NUM_DIR_LIGHTS > 0
+          vLit += directionalLights[ 0 ].color * max( dot( nL, directionalLights[ 0 ].direction ), 0.0 ) * shv;
+        #endif
+        #if NUM_POINT_LIGHTS > 0
+          for ( int pi = 0; pi < NUM_POINT_LIGHTS; pi ++ ) { vec3 lv = pointLights[ pi ].position - mvPosition.xyz; float ld = length( lv ); vLit += pointLights[ pi ].color * getDistanceAttenuation( ld, pointLights[ pi ].distance, pointLights[ pi ].decay ) * ( 0.35 + 0.65 * max( dot( nL, lv / ld ), 0.0 ) ); }
+        #endif
+      }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', 'varying vec3 vLit;').replace('#include <lights_fragment_begin>', 'reflectedLight.directDiffuse = diffuseColor.rgb * vLit * RECIPROCAL_PI;').replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
+  };
+  return mat;
 }
 const _farM = {};
 function farLeafMat(kind) {
@@ -217,9 +263,9 @@ function farLeafMat(kind) {
   m.customProgramCacheKey = () => 'farleaf';
   m.onBeforeCompile = (sh) => {   // 설산 나무(인스턴스 색 파랑이 큰 것)는 먼 덩어리도 눈 덮인 색
     sh.vertexShader = 'varying float vSnow;\n' + sh.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\n vSnow = instanceColor.b > instanceColor.r * 1.8 ? 1.0 : 0.0;\n#else\n vSnow = 0.0;\n#endif');
-    sh.fragmentShader = 'varying float vSnow;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n if (vSnow > 0.5) diffuseColor.rgb = mix(vec3(0.16, 0.26, 0.17), vec3(0.86, 0.9, 0.97), 0.62);');
+    sh.fragmentShader = 'varying float vSnow;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n if (vSnow > 0.5) diffuseColor.rgb = mix(vec3(0.16, 0.26, 0.17), vec3(0.95, 0.97, 1.0), 0.82);');
   };
-  return (_farM[kind] = m);
+  return (_farM[kind] = kind === 'pine' ? m : vertexLit(m));
 }
 function windify(mat, time, amp = 0.12, camFade = false) {
   mat.customProgramCacheKey = () => 'wind' + amp + (camFade ? 'f' : '');
@@ -812,6 +858,7 @@ export class World {
     for (const k of ['pine', 'oak', 'bush', 'rock', 'stone', 'herb']) this.im[k].material.envMapIntensity = 0.35; this.im.berry.material.envMapIntensity = 0.8;
     windify(this.im.pine.material, this.time.u, 0.05, true); windify(this.im.oak.material, this.time.u, 0.06, true);
     smallWind(this.im.fiber.material, this.time.u, 0.07, 'fiber'); smallWind(this.im.bush.material, this.time.u, 0.025, 'bush');
+    vertexLit(this.im.pine.material); vertexLit(this.im.oak.material); vertexLit(this.im.bush.material);
 
     const col = new THREE.Color();
     const place = (n, pred, minR) => {
@@ -937,12 +984,12 @@ export class World {
       }
     }
     for (const k in this.im) { this.im[k].instanceMatrix.needsUpdate = true; if (this.im[k].instanceColor) this.im[k].instanceColor.needsUpdate = true; this.im[k].computeBoundingSphere(); }
-    this.cullers = [];
+    this.cullers = []; InstCuller.proxy = !!this.q.lite; let shadowGeo;
     const FAR = { trunk: 400, pine: 400, oak: 400, rock: 400, oreRock: 160, oreGem: 120, stone: 120, bush: 140, berry: 90, herb: 90, fiber: 90, obs: 160, clay: 90, mush: 70, nest: 90 };
     for (const k in this.im) {
-      const im = this.im[k]; let lod = null;
+      const im = this.im[k]; let lod = null; shadowGeo = null;
       if (k === 'pine' || k === 'oak') {
-        const lm = im.material.clone(); lm.onBeforeCompile = im.material.onBeforeCompile; lm.customProgramCacheKey = im.material.customProgramCacheKey; lm.side = THREE.FrontSide;   // 중간 거리 나무는 앞면만 (뒷면까지 칠하던 잎 픽셀이 절반으로)
+        const lm = im.material.clone(); lm.onBeforeCompile = im.material.onBeforeCompile; lm.customProgramCacheKey = im.material.customProgramCacheKey; lm.side = THREE.FrontSide; VLIT.mats.push(lm);   // 중간 거리 나무는 앞면만 (뒷면까지 칠하던 잎 픽셀이 절반으로)
         lod = new THREE.InstancedMesh(k === 'pine' ? lodPine() : lodOak(), lm, im.count); lod.count = 0;
         if (im.instanceColor) lod.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
         this.scene.add(lod);
@@ -953,13 +1000,16 @@ export class World {
         const p = rg.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         lod = new THREE.InstancedMesh(rg, im.material, im.count); lod.count = 0;
         if (im.instanceColor) lod.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
-        this.scene.add(lod);
+        this.scene.add(lod); shadowGeo = rg;
       } else if (lod) {
-        lod2 = new THREE.InstancedMesh(blobTree(k, im.geometry), farLeafMat(k), im.count); lod2.count = 0;
+        const bg = shadowGeo = blobTree(k, im.geometry); if (this.q.lite) im.receiveShadow = false;
+        lod2 = new THREE.InstancedMesh(bg, farLeafMat(k), im.count); lod2.count = 0;
         if (im.instanceColor) lod2.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
         this.scene.add(lod2);
       }
-      this.cullers.push(new InstCuller(im, { far: FAR[k] || 200, lod, lodDist: 60, lod2, lod2Dist: 110 }));
+      if (k === 'bush') { shadowGeo = new THREE.IcosahedronGeometry(0.62, 0); shadowGeo.translate(0, 0.5, 0); } else if (k === 'stone') { shadowGeo = new THREE.IcosahedronGeometry(0.42, 0); shadowGeo.translate(0, 0.12, 0); }
+      if (this.q.lite && k === 'fiber') im.castShadow = false;
+      this.cullers.push(new InstCuller(im, { far: FAR[k] || 200, lod, lodDist: 60, lod2, lod2Dist: 110, shadowGeo }));
     }
     // 임시 배치 마커 제거
     for (const [, arr] of this.grid.map) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].tmp) arr.splice(i, 1);
@@ -1173,7 +1223,7 @@ export class World {
     const mk = (cell) => {
       const m = new THREE.MeshLambertMaterial({ color: 0xffffff, map: atlas, alphaTest: 0.38, alphaToCoverage: true, side: THREE.DoubleSide, vertexColors: true }); m.color.multiplyScalar(1.12);
       m.onBeforeCompile = (sh) => wind(sh, cell ? '1.1' : '0.9', cell); m.customProgramCacheKey = () => cell ? 'flowerC' : 'grassC';
-      m.envMapIntensity = 0.3; return m;
+      m.envMapIntensity = 0.3; return vertexLit(m);
     };
     const cap = 15000, fcap = 3000;
     const im = new THREE.InstancedMesh(geo, mk(false), cap); im.count = 0; im.frustumCulled = false;

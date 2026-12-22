@@ -12,7 +12,7 @@ import { AB, AZONES, isAbyss, H, clamp, lerp, rand, randi, pick, angDiff, zoneAt
 import { initAudio, sfx, setAmbience, setMuted, muted, setVolume, volume } from './audio.js';
 import { ViewModel } from './viewmodel.js';
 import { FX } from './fx.js';
-import { World, FOCUS, TNEAR, FADEK } from './world.js';
+import { World, FOCUS, TNEAR, FADEK, setVertexLit } from './world.js';
 import { setAnims } from './actors.js';
 import { Ambient } from './ambient.js';
 import { Post } from './post.js';
@@ -234,9 +234,10 @@ function goFull() {
 // ---------- 초기 구성
 let world, fx, builds, player = null;
 function setupWorld() {
-  quality.renderer = renderer; quality.high = PR().post > 1; world = new World(scene, quality, G.tex);
+  quality.renderer = renderer; quality.high = PR().post > 1; quality.lite = PR().lite; world = new World(scene, quality, G.tex);
   G.world = world;
-  { const p = PR(); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
+  world.sun.shadow.camera.layers.enable(1);
+  { const p = PR(); setVertexLit(p.lite); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds; builds.setLightCount(PR().lights);
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
@@ -288,8 +289,8 @@ function autoTier() {
 // 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
 const PRESETS = {
   high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 1, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4, aa: 2, lite: false, bands: 8 },
-  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 34, treeFar: 90, terr: 32, lights: 3, aa: 0, lite: true, bands: 16 },
-  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 26, treeFar: 60, terr: 16, lights: 2, aa: 0, lite: true, bands: 24 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 24, treeFar: 72, terr: 32, lights: 3, aa: 0, lite: true, bands: 16 },
+  perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 17, treeFar: 50, terr: 16, lights: 2, aa: 0, lite: true, bands: 24 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
 function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
@@ -306,7 +307,7 @@ function applySettings() {
   if (world) {
     const ss = world.sun.shadow; if (ss.mapSize.x !== p.shadow) { ss.mapSize.set(p.shadow, p.shadow); if (ss.map) { ss.map.dispose(); ss.map = null; } }
     for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; }
-    TNEAR.value = p.terr; world.setTerrainLite?.(p.lite); world.skyBands = p.bands; world.skyBand = -1;
+    TNEAR.value = p.terr; setVertexLit(p.lite); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; world.skyBand = -1;
     if (post) post.setSamples(p.aa);
   }
   const sh = SET.shadows && quality.shadows;
@@ -1241,7 +1242,7 @@ function step(dt) {
   if (player.offhand === 'torch') { const t = TORCH_L; t.x = P.x + Math.sin(player.root.rotation.y) * 0.4; t.y = P.y + 2.1; t.z = P.z + Math.cos(player.root.rotation.y) * 0.4; t.i = (6 + G.night * 22) * (OFFHANDS[player.offItem]?.light || 1); builds.extra.push(t); }
   if (world.volcLight && Math.hypot(world.volcLight.x - P.x, world.volcLight.z - P.z) < 90) builds.extra.push(world.volcLight);
 
-  Abyss.step(dt);
+  G._tk = (G._tk | 0) + 1; Abyss.step(dt);
   // --- 월드
   world.updateNodes(dt);
   if (G.shakeTree) { G.shakeTree.t += dt; world.shakeTree(G.shakeTree.n, G.shakeTree.t); if (G.shakeTree.t > 0.4) G.shakeTree = null; }
@@ -1268,6 +1269,8 @@ function step(dt) {
   for (let i = G.enemies.length - 1; i >= 0; i--) {
     const e = G.enemies[i];
     if (isAbyss(e.pos.x) !== isAbyss(P.x) && !e.dead) continue;   // 다른 세계의 짐승은 멈춰 둔다
+    // 멀리 있는 짐승은 4틱에 한 번만 생각한다 (안 보이는 거리의 계산을 1/4로)
+    const fx2 = e.pos.x - P.x, fz2 = e.pos.z - P.z; if (fx2 * fx2 + fz2 * fz2 > 95 * 95 && !e.dead && !e.aggro && !e.isBoss && !e.raider && e !== G.alpha) { if ((i + (G._tk | 0)) & 3) continue; e.update(dt * 4); if (e.remove) { e.dispose(); G.enemies.splice(i, 1); } continue; }
     e.update(dt);
     if ((e.dead && e.deadT > 4) || e.remove) { e.dispose(); G.enemies.splice(i, 1); if (G.boss === e) G.boss = null; }
   }
@@ -1568,6 +1571,7 @@ function openSettings() {
       <label>화면 효과</label>${seg('post', [['auto', '자동'], ['on', '켬'], ['off', '끔']])}
       <label>그림자</label>${seg('shadows', [[true, '켬'], [false, '끔']])}
       <label>풀</label>${seg('grass', [[-1, '자동'], [0, '끔'], [1, '가까이'], [2, '멀리']])}
+      <div style="grid-column:1/-1;font-size:12px;opacity:.65">프리셋을 바꾼 뒤 새로고침하면 그림자·지형까지 모두 적용된다</div>
       <label>성능 표시</label>${seg('fps', [[true, '켬'], [false, '끔']])}
       <label>시야각</label>${rng('fov', 50, 85, 1, F.fov)}
       <label>${coarse ? '터치' : '마우스'} 감도</label>${rng('sens', 0.4, 2.5, 0.1, F.sens)}

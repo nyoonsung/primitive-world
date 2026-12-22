@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { H, AB, AZONES, fbm, clamp, lerp, rand, isAbyss, zoneAt } from './util.js';
-import { InstCuller, camFadeFrag } from './world.js';
+import { InstCuller, camFadeFrag, vertexLit } from './world.js';
 import { ATM } from './atmos.js';
 import { TYPES } from './actors.js';
 import { sfx } from './audio.js';
@@ -67,7 +67,7 @@ function glowMat(key, o = {}) {
       totalEmissiveRadiance += diffuseColor.rgb * vGlow * gp * uPulse;
       ${o.rim ? `{ float rf = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0); totalEmissiveRadiance += diffuseColor.rgb * rf * ${o.rim.toFixed(2)}; }` : ''}`);
   };
-  return m;
+  return o.flat ? m : vertexLit(m);
 }
 function tag(geo, hex, glow) {   // 색과 빛남을 정점에 굽는다. glow 는 숫자나 (x,y,z)=>숫자
   let g = geo.index ? geo.toNonIndexed() : geo; g.deleteAttribute('uv'); const p = g.attributes.position, n = p.count, c = new Float32Array(n * 3), e = new Float32Array(n);

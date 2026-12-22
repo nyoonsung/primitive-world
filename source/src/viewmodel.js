@@ -104,7 +104,7 @@ export class ViewModel {
   makeArm(side) {
     const { skin, wrap, fur, bone } = this.mats, C = new THREE.Color();
     const hand = new THREE.Group();
-    const gripM = this.makeHand(side, 0.017), fistM = this.makeHand(side, 0.007); fistM.visible = false;
+    const gripM = this.makeHand(side, 0.017), fistM = this.makeHand(side, 0.007); fistM.visible = false; fistM.scale.set(1.3, 1.04, 1.06);
     hand.add(gripM, fistM);
     const A = new THREE.Group(); A.userData.gripM = gripM; A.userData.fistM = fistM;
     // 팔뚝: 손목(납작) → 팔꿈치 쪽(둥글고 굵게), 위쪽 바깥에 근육 볼록
