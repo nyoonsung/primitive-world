@@ -257,7 +257,7 @@ export const Ev = {
     for (const v of S.villagers) villagerUpdate(v, dt);
     if (G.inv.star_charm > 0 && !G.flags.starCharm) { G.inv.star_charm--; G.flags.starCharm = true; G.flags.starCharmApplied = true; G.maxHp += 20; G.hp += 20; A.toast('별빛 부적이 몸에 스며든다 — 최대 체력 +20', 'big good'); A.renderInv(); }
     // 강수
-    const pr = O.precip.material.uniforms, want = S.weather === 'rain' || S.weather === 'snow' ? 1 : 0;
+    const pr = O.precip.material.uniforms, want = !G.under && (S.weather === 'rain' || S.weather === 'snow') ? 1 : 0;
     pr.uA.value += (want - pr.uA.value) * Math.min(1, dt * 0.8); pr.uT.value = t; pr.uC.value.copy(A.camera.position);
     pr.uSnow.value = S.weather === 'snow' || (pr.uSnow.value > 0.5 && S.weather !== 'rain') ? 1 : 0; pr.uSp.value = pr.uSnow.value ? 2.2 : 22;
     O.precip.visible = pr.uA.value > 0.01;
