@@ -254,40 +254,46 @@ const CLOUDSH = `float cloudSh(vec2 p, float t){ return smoothstep(0.02, 0.5, si
 export function setVertexLit(on) { if (VLIT.on === on) return; VLIT.on = on; for (const m of VLIT.mats) m.needsUpdate = true; }
 export function vertexLit(mat) {
   const pb = mat.onBeforeCompile, pk = mat.customProgramCacheKey; VLIT.mats.push(mat);
-  mat.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (VLIT.on ? '|vl' : ''); };
+  mat.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (VLIT.on ? '|vl2' : ''); };
   mat.onBeforeCompile = (sh, rn) => {
     if (pb) pb(sh, rn); if (!VLIT.on) return; sh.uniforms.envI = VLIT.env; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud;
+    // 주의: 꼭짓점 셰이더에서 그림자 지도(비교 샘플러)를 읽으면 인텔 내장 그래픽의 D3D11 드라이버가 멈춘다(v5.1~5.5). 그림자는 반드시 화소 단계에서 한 번만 읽는다.
     sh.vertexShader = sh.vertexShader.replace('#include <shadowmap_pars_vertex>', `#include <lights_pars_begin>
       #include <shadowmap_pars_vertex>
-      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-        uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-      #endif
-      varying vec3 vLit; uniform float envI, vlT, vlC;
+      varying vec3 vLit, vSun; uniform float envI, vlT, vlC;
       ${CLOUDSH}`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
-      { vec3 nL = normalize( transformedNormal ); float shv = 1.0;
+      { vec3 nL = normalize( transformedNormal + vec3( 0.0, 1e-5, 0.0 ) );
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-          if ( receiveShadow ) { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; sc.z += directionalLightShadows[ 0 ].shadowBias;
-            if ( sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0 ) shv = textureLod( directionalShadowMap[ 0 ], sc, 0.0 ); }
+          vDirectionalShadowCoord[ 0 ].z += directionalLightShadows[ 0 ].shadowBias * vDirectionalShadowCoord[ 0 ].w;
         #endif
-        vec3 vlW = cameraPosition + ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz; shv *= 1.0 - cloudSh( vlW.xz, vlT ) * vlC;
-        vLit = ambientLightColor;
+        vec3 vlW = cameraPosition + ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;
+        vLit = ambientLightColor; vSun = vec3( 0.0 );
         #if NUM_HEMI_LIGHTS > 0
           vLit += getHemisphereLightIrradiance( hemisphereLights[ 0 ], normalize( nL + viewMatrix[ 1 ].xyz * 0.7 ) ) + vec3( 0.62, 0.82, 1.06 ) * envI;   // 하늘 환경광 몫까지
         #endif
         #if NUM_DIR_LIGHTS > 0
-          vLit += directionalLights[ 0 ].color * clamp( dot( nL, directionalLights[ 0 ].direction ) * 0.72 + 0.28, 0.0, 1.0 ) * shv;   // 얇은 잎은 빛이 새어 들어 그늘쪽도 완전히 검지 않다
+          float cl = 1.0 - cloudSh( vlW.xz, vlT ) * vlC; vec3 dc = directionalLights[ 0 ].color;
+          vSun = dc * clamp( dot( nL, directionalLights[ 0 ].direction ) * 0.72 + 0.28, 0.0, 1.0 ) * cl;   // 얇은 잎은 빛이 새어 들어 그늘쪽도 완전히 검지 않다
           // 역광 투과: 해를 마주 보면 잎과 풀이 속에서부터 금빛 연두로 빛난다
           float bk = max( dot( normalize( mvPosition.xyz ), directionalLights[ 0 ].direction ), 0.0 ); bk *= bk;
-          vLit += directionalLights[ 0 ].color * vec3( 1.2, 1.05, 0.42 ) * bk * ( 0.45 + 0.9 * bk ) * ( 0.25 + 0.75 * shv );
+          vec3 bt = dc * vec3( 1.2, 1.05, 0.42 ) * bk * ( 0.45 + 0.9 * bk ); vSun += bt * 0.75 * cl; vLit += bt * 0.25;
           // 바람결: 빛 띠가 풀밭과 숲 위를 쓸고 지나간다
           float wv = sin( vlW.x * 0.16 + vlW.z * 0.10 - vlT * 1.25 + sin( vlW.z * 0.07 + vlT * 0.2 ) * 2.2 );
-          vLit *= 1.0 + smoothstep( 0.35, 1.0, wv ) * 0.26 * shv;
+          vSun *= 1.0 + smoothstep( 0.35, 1.0, wv ) * 0.4;
         #endif
         #if NUM_POINT_LIGHTS > 0
-          for ( int pi = 0; pi < NUM_POINT_LIGHTS; pi ++ ) { vec3 lv = pointLights[ pi ].position - mvPosition.xyz; float ld = length( lv ); vLit += pointLights[ pi ].color * getDistanceAttenuation( ld, pointLights[ pi ].distance, pointLights[ pi ].decay ) * ( 0.35 + 0.65 * max( dot( nL, lv / ld ), 0.0 ) ); }
+          for ( int pi = 0; pi < NUM_POINT_LIGHTS; pi ++ ) { vec3 lv = pointLights[ pi ].position - mvPosition.xyz; float ld = max( length( lv ), 1e-3 ); vLit += pointLights[ pi ].color * getDistanceAttenuation( ld, pointLights[ pi ].distance, pointLights[ pi ].decay ) * ( 0.35 + 0.65 * max( dot( nL, lv / ld ), 0.0 ) ); }
         #endif
       }`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', 'varying vec3 vLit;').replace('#include <lights_fragment_begin>', 'reflectedLight.directDiffuse = diffuseColor.rgb * vLit * RECIPROCAL_PI;').replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <shadowmap_pars_fragment>', `varying vec3 vLit, vSun;
+      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+        uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ]; varying vec4 vDirectionalShadowCoord[ NUM_DIR_LIGHT_SHADOWS ];
+      #endif`).replace('#include <lights_fragment_begin>', `float shF = 1.0;
+      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+        { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; float s1 = texture( directionalShadowMap[ 0 ], vec3( clamp( sc.xy, 0.0, 1.0 ), min( sc.z, 1.0 ) ) );
+          bool ins = receiveShadow && sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0; shF = ins ? s1 : 1.0; }
+      #endif
+      reflectedLight.directDiffuse = diffuseColor.rgb * ( vLit + vSun * shF ) * RECIPROCAL_PI;`).replace('#include <lights_fragment_maps>', '').replace('#include <lights_fragment_end>', '');
   };
   return mat;
 }

@@ -2128,7 +2128,7 @@ G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEndin
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
-const VER = 'v5.5';
+const VER = 'v5.6';
 function bootError(e, diag) {
   console.error(e); const l = $('load'); l.classList.remove('hide'); const b = l.querySelector('.box');
   b.innerHTML = `<h1 class="disp">원시의 경계</h1><p>게임을 여는 중에 문제가 생겼다.</p><p style="font-size:12px;opacity:.7;max-width:420px;margin:8px auto;word-break:break-all">${String(e && e.message || e).replace(/</g, '&lt;').slice(0, 220)}</p>${diag ? `<p style="font-size:11px;opacity:.55;max-width:460px;margin:6px auto 14px;word-break:break-all">${diag.replace(/</g, '&lt;')}</p>` : ''}<button class="btn pri" id="reBoot">다시 불러오기</button>`; $('reBoot').onclick = () => location.reload();
