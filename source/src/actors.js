@@ -12,7 +12,7 @@ export const RIM = { color: { value: new THREE.Color(0xffe0b0) }, strength: { va
 function rimPatch(sh) {
   sh.uniforms.rimColor = RIM.color; sh.uniforms.rimStrength = RIM.strength;
   sh.fragmentShader = 'uniform vec3 rimColor; uniform float rimStrength;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(rim, 3.0) * rimStrength; }`);
+      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(clamp(rim, 0.0, 1.0), 3.0) * rimStrength; }`);
 }
 export function addRim(mat) {
   if (mat.userData.rim) return; mat.userData.rim = true; mat.userData.rimHook = rimPatch;
@@ -21,7 +21,7 @@ export function addRim(mat) {
     if (prev) prev(sh, r);
     sh.uniforms.rimColor = RIM.color; sh.uniforms.rimStrength = RIM.strength;
     sh.fragmentShader = 'uniform vec3 rimColor; uniform float rimStrength;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(rim, 3.0) * rimStrength; }`);
+      { float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0); totalEmissiveRadiance += rimColor * pow(clamp(rim, 0.0, 1.0), 3.0) * rimStrength; }`);
   };
   mat.customProgramCacheKey = () => (prev ? 'rig1' : '') + 'rim';
   mat.needsUpdate = true;

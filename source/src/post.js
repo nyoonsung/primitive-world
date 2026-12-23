@@ -21,12 +21,12 @@ export class Post {
     this.mBright = mat(`uniform sampler2D t; uniform vec2 px; uniform float thr; varying vec2 vUv;
       void main(){ vec3 c = (texture2D(t, vUv + px*vec2(-1.,-1.)).rgb + texture2D(t, vUv + px*vec2(1.,-1.)).rgb + texture2D(t, vUv + px*vec2(-1.,1.)).rgb + texture2D(t, vUv + px*vec2(1.,1.)).rgb) * 0.25;
         float l = dot(c, vec3(0.2126,0.7152,0.0722)); float k = smoothstep(thr, thr*1.8, l);
-        gl_FragColor = vec4(min(c * k, vec3(12.0)), 1.0); }`, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0.9 } });
+        gl_FragColor = vec4(clamp(c * k, vec3(0.0), vec3(12.0)), 1.0); }`, { t: { value: null }, px: { value: new THREE.Vector2() }, thr: { value: 0.9 } });
     // 햇살 줄기 원천: 해 근처의 밝은 하늘만 (나무·지형 실루엣이 그 사이를 가려 줄기가 생긴다)
     this.mShaftSrc = mat(`uniform sampler2D t; uniform vec2 sun; uniform float aspect; varying vec2 vUv;
       void main(){ vec3 c = texture2D(t, vUv).rgb; float l = dot(c, vec3(0.2126,0.7152,0.0722));
         vec2 d = (vUv - sun) * vec2(aspect, 1.0); float f = exp(-dot(d, d) * 3.5);
-        gl_FragColor = vec4(c * smoothstep(0.42, 1.1, l) * f, 1.0); }`, { t: { value: null }, sun: { value: new THREE.Vector2() }, aspect: { value: 1 } });
+        gl_FragColor = vec4(clamp(c * smoothstep(0.42, 1.1, l) * f, vec3(0.0), vec3(12.0)), 1.0); }`, { t: { value: null }, sun: { value: new THREE.Vector2() }, aspect: { value: 1 } });
     this.mRadial = mat(`uniform sampler2D t; uniform vec2 sun; uniform float len, taps; varying vec2 vUv;
       void main(){ vec2 dlt = (sun - vUv) * len / taps; vec2 uv = vUv; vec3 acc = vec3(0.0); float w = 1.0, ws = 0.0;
         for (int i = 0; i < 24; i++) { if (float(i) >= taps) break; acc += texture2D(t, uv).rgb * w; ws += w; w *= 0.955; uv += dlt; }
@@ -78,14 +78,14 @@ export class Post {
           fl += disc(vUv - (0.5 - sv * 1.4), 0.03) * vec3(0.5, 1.0, 0.6) * 0.22;
           fl += disc(vUv - (0.5 + sv * 0.35), 0.022) * vec3(1.0, 0.85, 0.6) * 0.25;
           float hr = length((vUv - 0.5 + sv * 0.2) * vec2(aspect, 1.0));
-          float ring = exp(-pow((hr - 0.42) * 16.0, 2.0));
-          fl += ring * vec3(1.0, 0.5, 0.25) * 0.05 + exp(-pow((hr - 0.40) * 16.0, 2.0)) * vec3(0.3, 0.5, 1.0) * 0.04;
+          float ring = exp(-(hr - 0.42) * (hr - 0.42) * 256.0);
+          fl += ring * vec3(1.0, 0.5, 0.25) * 0.05 + exp(-(hr - 0.40) * (hr - 0.40) * 256.0) * vec3(0.3, 0.5, 1.0) * 0.04;
           vec2 sd = (vUv - sunUv) * vec2(aspect, 1.0); float sl = length(sd), an = atan(sd.y, sd.x);
           float rays = pow(abs(cos(an * 6.0 + 0.3)), 30.0) + pow(abs(cos(an * 4.0 - 0.6)), 60.0) * 0.6;
           fl += rays * exp(-sl * 7.0) * 0.5 + exp(-sl * 22.0) * 0.6;
           c += fl * sunCol * flare * 1.8 * texture2D(tVis, vec2(0.5)).r;
         }
-        c = aces(c * exposure / 0.6);
+        c = aces(clamp(c, vec3(0.0), vec3(100.0)) * exposure / 0.6);
         float l = dot(c, vec3(0.2126,0.7152,0.0722));
         // 색보정: 옅은 색만 더 물들이고(바이브런스), 시간대마다 밝은 곳·어두운 곳의 색을 다르게 나눈다
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));

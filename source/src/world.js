@@ -498,6 +498,7 @@ export class World {
     this.skyBakeMat = new THREE.ShaderMaterial({ uniforms: this.skyU, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
       fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora, cover, rainbow, wet, cq; uniform sampler2D skyTex; varying vec2 vUv;
+        float sq(float x){ return x*x; }   // pow(음수,2) 는 실제 GPU 에서 NaN 이 된다 — 제곱은 반드시 곱셈으로
         float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
         float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
@@ -522,9 +523,9 @@ export class World {
           float toward=max(dot(hz,sz),0.0);
           c += sunCol*golden*(pow(toward,3.0)*0.9+0.15)*pow(1.0-h,4.0)*0.85;
           // 노을의 층: 주황 → 분홍 → 보라, 해 반대편엔 보랏빛 띠
-          c+=vec3(0.52,0.15,0.17)*golden*exp(-pow((h-0.17)*6.5,2.0))*(0.45+0.55*toward);
-          c+=vec3(0.13,0.045,0.26)*golden*exp(-pow((h-0.42)*4.0,2.0));
-          c+=vec3(0.20,0.08,0.22)*golden*(1.0-toward)*exp(-pow((h-0.09)*11.0,2.0));
+          c+=vec3(0.52,0.15,0.17)*golden*exp(-sq((h-0.17)*6.5))*(0.45+0.55*toward);
+          c+=vec3(0.13,0.045,0.26)*golden*exp(-sq((h-0.42)*4.0));
+          c+=vec3(0.20,0.08,0.22)*golden*(1.0-toward)*exp(-sq((h-0.09)*11.0));
           if(hasTex>0.5 && hdri>0.01){ vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, asin(clamp(max(d.y,0.004),-1.0,1.0))*0.31831+0.5); vec3 hd=texture2D(skyTex,su).rgb; hd=pow(hd,vec3(2.2)); c=mix(c, hd*1.05, dayAmt*hdri); }
           // 밤: 별(반짝임), 은하수, 오로라
           if(night>0.01 && d.y>-0.02){
@@ -596,7 +597,7 @@ export class World {
             c=mix(c, c*T+acc, fd);
           }
           if(d.y<0.0) c=mix(hor*0.85, c, smoothstep(-0.2,0.0,d.y));
-          gl_FragColor=vec4(c,(1.0-occ)*T); }` });
+          gl_FragColor=vec4(clamp(c,0.0,60.0),clamp((1.0-occ)*T,0.0,1.0)); }` });
     this.skyBakeScene = new THREE.Scene(); const bq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.skyBakeMat); bq.frustumCulled = false; this.skyBakeScene.add(bq);
     this.skyBakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.skyBand = -1;
     this.skyU.bake = { value: this.skyRT.texture };
@@ -608,7 +609,7 @@ export class World {
         void main(){
           vec3 d=normalize(vD);
           float e=asin(clamp(d.y,-1.0,1.0)); vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, sqrt(clamp((e+0.12)/1.6908,0.0,1.0)));
-          vec4 b=texture2D(bake,su); vec3 c=b.rgb; float vis=b.a;
+          vec4 b=texture2D(bake,su); vec3 c=max(b.rgb,vec3(0.0)); float vis=b.a;
           if(night>0.01 && d.y>-0.02){
             vec3 sp=d*160.0; vec3 cell=floor(sp); float r=h3(cell);
             if(r>0.972){ vec3 o=vec3(h3(cell+1.3),h3(cell+2.7),h3(cell+5.1)); float dd=length(fract(sp)-o);
@@ -828,7 +829,7 @@ export class World {
             n=normalize(n+vec3(t.x,0.0,t.z)*s);
           }
           vec3 v=normalize(cameraPosition-vW);
-          float NV=max(dot(n,v),0.0); float F=0.02+0.98*pow(1.0-NV,5.0);
+          float NV=max(dot(n,v),0.0); float F=0.02+0.98*pow(clamp(1.0-NV,0.0,1.0),5.0);
           vec3 r=reflect(-v,n); r.y=abs(r.y);
           vec3 refl=sky(r)*0.88;
           // 물빛: 얕은 곳은 옥빛, 깊은 곳은 짙은 남청색, 늪은 탁한 녹색

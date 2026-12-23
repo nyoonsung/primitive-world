@@ -65,7 +65,7 @@ function glowMat(key, o = {}) {
     sh.fragmentShader = 'uniform float time, uPulse; varying float vGlow; varying float vPh;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       float gp = 0.8 + 0.2 * sin(time * 0.9 + vPh);
       totalEmissiveRadiance += diffuseColor.rgb * vGlow * gp * uPulse;
-      ${o.rim ? `{ float rf = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0); totalEmissiveRadiance += diffuseColor.rgb * rf * ${o.rim.toFixed(2)}; }` : ''}`);
+      ${o.rim ? `{ float rf = pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.0); totalEmissiveRadiance += diffuseColor.rgb * rf * ${o.rim.toFixed(2)}; }` : ''}`);
   };
   return o.flat ? m : vertexLit(m);
 }
@@ -184,7 +184,7 @@ function buildLake() {
       vec2 cell(vec2 p){ vec2 i=floor(p),f=fract(p); float a=8.0,b=8.0; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y); vec2 o=vec2(h2(i+g),h2(i+g+7.7)); o=0.5+0.5*sin(time*0.55+6.28*o); float d=length(g+o-f); if(d<a){b=a;a=d;}else if(d<b)b=d; } return vec2(a,b); }
       void main(){
         vec3 v=normalize(cameraPosition-vW); vec2 w=vec2(sin(vW.x*0.7+time*0.8)+sin(vW.z*1.1-time*0.6),cos(vW.z*0.8+time*0.7)+cos(vW.x*1.2-time*0.5))*0.035;
-        vec3 n=normalize(vec3(w.x,1.0,w.y)); float F=0.04+0.96*pow(1.0-max(dot(n,v),0.0),5.0);
+        vec3 n=normalize(vec3(w.x,1.0,w.y)); float F=0.04+0.96*pow(clamp(1.0-dot(n,v),0.0,1.0),5.0);
         vec2 c=cell(vW.xz*0.55); float ca=smoothstep(0.16,0.0,c.y-c.x);
         vec3 col=mix(vec3(0.05,0.62,0.66),vec3(0.015,0.1,0.26),smoothstep(0.1,2.6,vD));
         col+=vec3(0.1,0.75,0.8)*ca*0.35*smoothstep(3.4,0.4,vD);
@@ -319,7 +319,7 @@ function updSpikes(dt) {
     if (s.t <= 0 && !s.hit) { s.hit = true; s.m = O.spk.find(m => !m.visible); if (s.m) { s.m.visible = true; s.m.position.set(s.x, H(s.x, s.z) - 0.2, s.z); s.m.rotation.y = Math.random() * 6; } G.fx.burst(s.x, H(s.x, s.z) + 0.3, s.z, 7, 'stone'); if (Math.random() < 0.5) sfx.stone(); const P = G.player.pos; if (Math.hypot(P.x - s.x, P.z - s.z) < s.r + 0.3 && P.y < H(s.x, s.z) + 1.6) G.hurtPlayer(s.dmg * G.mode.enemyDmg, { x: s.x, z: s.z }, 1.2, { name: '심연의 수호자' }); }
     if (s.hit) { const u = -s.t, k = u < 0.12 ? u / 0.12 : u < 0.8 ? 1 : 1 - (u - 0.8) / 0.4; if (s.m) s.m.scale.set(0.62, Math.max(0.01, k) * 0.7, 0.62); if (u > 1.2) { if (s.m) s.m.visible = false; O.spikes.splice(i, 1); } } }
 }
-function beams(en) { if (!O.beam) { O.beam = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0x60f0ff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })); O.group.add(m); return m; }); O.bub = new THREE.Mesh(new THREE.IcosahedronGeometry(3.6, 3), new THREE.ShaderMaterial({ uniforms: { time: timeU }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: 'varying vec3 n,v,p; void main(){ p=position; vec4 m=modelViewMatrix*vec4(position,1.0); n=normalize(normalMatrix*normal); v=normalize(-m.xyz); gl_Position=projectionMatrix*m; }', fragmentShader: 'uniform float time; varying vec3 n,v,p; void main(){ float f=pow(1.0-abs(dot(normalize(n),v)),2.2); float h=0.5+0.5*sin(p.y*5.0-time*4.0)*sin(p.x*4.0+time*2.0); gl_FragColor=vec4(vec3(0.15,0.8,1.0)*(f*1.1+h*0.1),1.0); }' })); O.group.add(O.bub); }
+function beams(en) { if (!O.beam) { O.beam = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0x60f0ff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })); O.group.add(m); return m; }); O.bub = new THREE.Mesh(new THREE.IcosahedronGeometry(3.6, 3), new THREE.ShaderMaterial({ uniforms: { time: timeU }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: 'varying vec3 n,v,p; void main(){ p=position; vec4 m=modelViewMatrix*vec4(position,1.0); n=normalize(normalMatrix*normal); v=normalize(-m.xyz); gl_Position=projectionMatrix*m; }', fragmentShader: 'uniform float time; varying vec3 n,v,p; void main(){ float f=pow(clamp(1.0 - abs(dot(normalize(n), v)), 0.0, 1.0), 2.2); float h=0.5+0.5*sin(p.y*5.0-time*4.0)*sin(p.x*4.0+time*2.0); gl_FragColor=vec4(vec3(0.15,0.8,1.0)*(f*1.1+h*0.1),1.0); }' })); O.group.add(O.bub); }
   O.bub.visible = true; O.bub.position.set(en.pos.x, en.pos.y + 2.8, en.pos.z); O.beam.forEach((m, i) => { const p = O.pillars[i]; m.visible = !!p; if (!p) return; const a = V.set(p.pos.x, p.pos.y + 3.2, p.pos.z), b = S3.set(en.pos.x, en.pos.y + 3, en.pos.z); m.position.copy(a).add(b).multiplyScalar(0.5); const L = a.distanceTo(b); m.scale.set(1 + Math.sin(O.t * 20 + i) * 0.3, L, 1 + Math.sin(O.t * 20 + i) * 0.3); m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize()); }); }
 function hideBeams() { if (O.beam) { O.beam.forEach(m => m.visible = false); O.bub.visible = false; } }
 Object.assign(TYPES, {
