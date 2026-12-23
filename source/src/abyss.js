@@ -453,13 +453,13 @@ export const POP = [
 // ---------- 출입
 function travel(down) {
   if (O.busy) return; O.busy = true; const f = document.getElementById('fade'); if (f) { f.style.transition = 'opacity .45s'; f.style.opacity = 1; } sfx.dawn?.(); G.invuln = 3;
-  setTimeout(() => { if (down) build(); const to = down ? { x: EXIT.x, z: EXIT.z - 5 } : { x: GATE.x, z: GATE.z - 5 }; const P = G.player.pos; P.set(to.x, H(to.x, to.z), to.z); G.player.vel.set(0, 0, 0); G.player.vy = 0; A.look(Math.PI); if (down) A.populate(); for (const p of G.pets || []) if (p.mode === 'follow') p.pos.set(P.x + 1.5, 0, P.z + 1.5); G.boss = null; A.save();
+  setTimeout(async () => { if (down && !O.built) { G.invuln = 40; build(); try { await Promise.race([A.warm(O.group), new Promise(k => setTimeout(k, 25000))]); } catch (e) { } G.invuln = 3; } const to = down ? { x: EXIT.x, z: EXIT.z - 5 } : { x: GATE.x, z: GATE.z - 5 }; const P = G.player.pos; P.set(to.x, H(to.x, to.z), to.z); G.player.vel.set(0, 0, 0); G.player.vy = 0; A.look(Math.PI); if (down) A.populate(); for (const p of G.pets || []) if (p.mode === 'follow') p.pos.set(P.x + 1.5, 0, P.z + 1.5); G.boss = null; A.save();
     setTimeout(() => { if (f) { f.style.opacity = 0; setTimeout(() => f.style.transition = '', 500); } O.busy = false; if (down && !O.seen) { O.seen = true; A.toast('빛나는 심연', 'big'); } }, 420); }, 480);
 }
 const Abyss = {
   init(g, api) { G = g; A = api; buildGate(); g.Abyss = Abyss; Abyss._O = O; },
   under: () => O.under, build, travel, current, target, CHAIN, st, GATE,
-  onLoad() { O.stT = 0; if (G.flags.heartCharm) { G.maxHp += 30; } if (G.flags.lakeHeart) G.maxHp += 20; O.res = 0; O.resT = 90; O.lord = null; if (O.built) syncWonders(); if (O.wall) O.wall.visible = !st().open; O.wallHp = 4; if (G.player && isAbyss(G.player.pos.x)) build(); },
+  onLoad() { O.stT = 0; if (G.flags.heartCharm) { G.maxHp += 30; } if (G.flags.lakeHeart) G.maxHp += 20; O.res = 0; O.resT = 90; O.lord = null; if (O.built) syncWonders(); if (O.wall) O.wall.visible = !st().open; O.wallHp = 4; if (G.player && isAbyss(G.player.pos.x)) { const nw = !O.built; build(); if (nw) { O.hold = true; const f = document.getElementById('fade'); if (f) f.style.opacity = 1; G.invuln = 40; const end = () => { O.hold = false; G.invuln = 3; if (f) f.style.opacity = 0; }; Promise.race([A.warm(O.group), new Promise(k => setTimeout(k, 25000))]).then(end, end); } } },
   onReset() { resetFight(); O.lord = null; O.res = 0; },
   res: () => O.res > 0, onGather(n) { if (O.res > 0) st().resN = (st().resN || 0) + 1; },
   onKill(e) { if (e.lord) { const s = st(); s.lord = (s.lord || 0) + 1; s.lordDay = G.day; sfx.level(); A.toast('흰 왕이 물 밑으로 가라앉는다.', 'big good'); A.addItem('spirit_dust', 6); }
@@ -499,7 +499,7 @@ const Abyss = {
   frame(dt) {
     timeU.value += dt; const W = A.world, u = O.under;
     if (O.gate) O.gate.visible = !u && Math.hypot(G.player.pos.x - GATE.x, G.player.pos.z - GATE.z) < 160;
-    if (O.group) O.group.visible = u; W.sky.visible = W.water.visible = W.stars.visible = !u;
+    if (O.group) O.group.visible = u && !O.hold; W.sky.visible = W.water.visible = W.stars.visible = !u;
     if (!u) { ABY.k.value = 0; return; }
     A.pixU.value = A.renderer.domElement.height / (2 * Math.tan(A.camera.fov * Math.PI / 360));
     const f = A.scene.fog, zn = zoneAt(G.player.pos.x, G.player.pos.z), F = { glowwood: [0x083a40, 84], crystal: [0x1a1f5c, 98], starlake: [0x08385a, 96], temple: [0x2a1f58, 92], abyss_gate: [0x0e3448, 86] }[zn];

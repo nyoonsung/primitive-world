@@ -202,3 +202,8 @@
 - **배포 전 필수**: `tests/strict.py` (pow/sqrt/normalize 를 실제 GPU처럼 NaN 처리, 오류 화소를 자홍색으로 표시). 소프트웨어 렌더러는 이 오류를 숨긴다.
 - 로딩: `grab()` 12초 무응답 시 재시도 3회, `bootError()` 안내+다시 불러오기, webglcontextlost 처리, `selfCheck()` 하얀 화면이면 후처리 끔, 글꼴 비차단, `precompile()`.
 - 심연: 재질 `SURF`(soft/mush/crys/ore/rock/ceil), 땅 빛줄기·풀 발광 `ABY`, 해파리·연꽃·샹들리에·거대 버섯·신전 부유석(`buildWonders`), 튀는 버섯(`O.springs`), 정령 12, 상자 5, 공명, 호수의 주인, 퀘스트 9~12단계, 2단 점프(`G.flags.wings`).
+
+## v5.5 — 그래픽 장치 끊김(context lost) 대응
+- 사용자 PC(Intel 내장)에서 v5.4 로딩 중 webglcontextlost 발생. 유력 원인: 첫 프레임에 컬링 전 나무 1150그루(99만 삼각형)+하늘 전체 굽기+셰이더 50여 개+텍스처 업로드가 몰림.
+- `warm()` 재질 3개씩 컴파일+32px에 시험 그리기+`gpuIdle()`(fence) 대기, 하늘은 항상 띠로만 굽기(`skyRush`), 첫 프레임부터 컬링, 하늘 노이즈는 텍스처(`nsT`). 심연도 들어갈 때 `A.warm`.
+- 끊기면 `primalwild.safe` 단계(1: 성능 프리셋·512 질감, 2: 최소)로 자동 재시작 2회, 이후 진단 문구 표시. `?safe=1|2`로 시험. 설정에서 프리셋을 고르면 해제.

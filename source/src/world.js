@@ -497,16 +497,17 @@ export class World {
     this.skyU = { cover: { value: 0.5 }, rainbow: { value: 0 }, wet: { value: 0 }, cq: { value: this.q?.low ? 0 : 1 }, skyTex: { value: this.tex.sky || null }, dayAmt: { value: 0 }, hasTex: { value: this.tex.sky ? 1 : 0 }, time: this.time.u, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, moonDir: { value: new THREE.Vector3() }, night: { value: 0 }, hdri: { value: 0.8 }, golden: { value: 0 }, aurora: { value: 0 } };
     // 하늘은 무겁다(구름 레이마칭·산맥·무지개). 그래서 작은 파노라마 텍스처에 나눠 굽고(매 프레임 1/4 띠씩), 화면에선 그걸 읽기만 한다
     const half = !!(this.q?.renderer?.extensions?.has('EXT_color_buffer_half_float') || this.q?.renderer?.extensions?.has('EXT_color_buffer_float'));
-    const BW = this.q?.low ? 768 : 2048, BH = this.q?.low ? 224 : 448;
+    const BW = this.q?.low || this.q?.safe ? 768 : 2048, BH = this.q?.low || this.q?.safe ? 224 : 448;
     this.skyRT = new THREE.WebGLRenderTarget(BW, BH, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, wrapS: THREE.RepeatWrapping });
     this.skyRT.texture.wrapS = THREE.RepeatWrapping;
+    { const n = 256, d = new Uint16Array(n * n); let s = 9137; for (let i = 0; i < d.length; i++) { s = (s * 16807) % 2147483647; d[i] = THREE.DataUtils.toHalfFloat(s / 2147483647); } const t = new THREE.DataTexture(d, n, n, THREE.RedFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; this.skyU.nsT = { value: t }; }
     this.skyBakeMat = new THREE.ShaderMaterial({ uniforms: this.skyU, depthTest: false, depthWrite: false,
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
       fragmentShader: `uniform vec3 top,hor,sunDir,sunCol,moonDir; uniform float night, time, dayAmt, hasTex, hdri, golden, aurora, cover, rainbow, wet, cq; uniform sampler2D skyTex; varying vec2 vUv;
         float sq(float x){ return x*x; }   // pow(음수,2) 는 실제 GPU 에서 NaN 이 된다 — 제곱은 반드시 곱셈으로
         float hs(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float h3(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
-        float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y); }
+        uniform sampler2D nsT; float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return textureLod(nsT, (i+f+0.5)/256.0, 0.0).r; }   // 노이즈 표: 사인 해시 네 번 대신 텍스처 한 번
         float fb(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ v+=a*ns(p); p*=2.03; a*=0.5; } return v; }
         float rd(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<5;i++){ float n=1.0-abs(ns(p)*2.0-1.0); v+=a*n*n; p*=2.1; a*=0.5; } return v; }
         float fb3(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*ns(p); p*=2.07; a*=0.5; } return v; }
@@ -604,7 +605,7 @@ export class World {
           if(d.y<0.0) c=mix(hor*0.85, c, smoothstep(-0.2,0.0,d.y));
           gl_FragColor=vec4(clamp(c,0.0,60.0),clamp((1.0-occ)*T,0.0,1.0)); }` });
     this.skyBakeScene = new THREE.Scene(); const bq = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.skyBakeMat); bq.frustumCulled = false; this.skyBakeScene.add(bq);
-    this.skyBakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.skyBand = -1;
+    this.skyBakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.skyBand = 0;
     this.skyU.bake = { value: this.skyRT.texture };
     const m = new THREE.ShaderMaterial({
       uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -696,14 +697,15 @@ export class World {
     this.gmapD = new Uint8Array(GMN * GMN * 4).fill(128); for (let i = 0; i < GMN * GMN; i++) { this.gmapD[i * 4] = 255; this.gmapD[i * 4 + 2] = 0; }
     this.gmap = new THREE.DataTexture(this.gmapD, GMN, GMN); this.gmap.magFilter = this.gmap.minFilter = THREE.LinearFilter; this.gmap.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
-    const T = this.tex;
+    const T = this.tex; if (!(T && T.terrD)) tmat.color.set(0x6d7546);   // 질감 없이 여는 최소 단계
     if (T && T.terrD) {
       // 질감 섞기: 5겹을 전부 읽지 않고 가장 진한 땅 2겹 + 바위만 읽는다.
       // (윈도우 D3D 는 반복문 안의 texture() 를 분기와 무관하게 모두 실행해 픽셀당 15번을 읽고 있었다 → textureGrad 로 진짜 분기)
       const patch = (sh, lite) => {
         sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud; sh.uniforms.sunK = this.skyU.dayAmt; sh.uniforms.abK = ABY.k; sh.uniforms.abP = ABY.p; sh.uniforms.abW = ABY.w; sh.uniforms.abPulse = ABY.pulse;
         sh.vertexShader = CLOUDSH + ABHUE + 'uniform float vlT; varying float vCl; varying vec3 vHu; attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vCl = cloudSh(vWP.xz, vlT); vHu = vWP.x > 600.0 ? abHue(vWP.xz) : vec3(0.0); vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
-        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; ${ABGLSL} uniform float tNear, envI, vlT, vlC, sunK; varying vec3 vHu; varying float vCl; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
+        sh.fragmentShader = `${this.q.safe ? '#define SAFE_GFX' : ''}
+ precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; ${ABGLSL} uniform float tNear, envI, vlT, vlC, sunK; varying vec3 vHu; varying float vCl; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
           ` + sh.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
@@ -735,12 +737,15 @@ export class World {
             acc *= mix(vec3(1.0), mix(vec3(1.0, 1.02, 0.70), vec3(0.62, 0.86, 0.56), gm.g), max(grs, 0.35 * (1.0 - vW1.y)));
             acc = mix(acc, dot(acc, vec3(0.4)) * vec3(1.15, 0.78, 0.45), gm.b * 0.65 * (1.0 - vW1.y));
             acc *= mix(0.4, 1.0, gm.r);
+            #ifndef SAFE_GFX
             if (vWP.y < 0.55 && vWP.x < 600.0) {   // 물가: 젖은 모래는 짙게, 물속 바닥엔 일렁이는 빛그물
               acc *= mix(0.55, 1.0, smoothstep(0.05, 0.5, vWP.y + 0.06 * sin(vWP.x * 0.7 + vlT * 0.8)));
               if (vWP.y < 0.0) { vec2 q = vWP.xz * 1.5; float a = sin(q.x + 1.4 * sin(q.y * 0.9 + vlT) + vlT * 0.7), b = sin(q.y * 1.15 + 1.4 * sin(q.x * 0.8 - vlT * 0.9) - vlT * 0.6);
                 float k = 1.0 - min(abs(a + b) * 0.6, 1.0); k *= k; acc *= 1.0 + k * k * 2.6 * sunK * smoothstep(0.0, -0.25, vWP.y) * smoothstep(-5.0, -1.0, vWP.y); }
             }
+            #endif
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
+            #ifndef SAFE_GFX
             if (vWP.x > 600.0 && cd < 40.0 && slope < 0.5) {   // 심연: 땅속에 뻗은 빛의 균사 (가까운 평지에서만 계산). 발이 닿으면 깨어나 파문처럼 번진다
               vec2 q = vWP.xz * 0.17; q += 0.6 * sin(q.yx * vec2(1.9, 2.2) + vec2(1.0, 0.0));
               vec2 nn2 = abs(sin(vec2(q.x * 2.1 + q.y * 0.5, q.y * 2.4 - q.x * 0.9) + 1.1 * sin(q.yx * 1.5))), lv = smoothstep(vec2(0.075), vec2(0.0), nn2);
@@ -749,6 +754,7 @@ export class World {
               if (ln + tch > 0.01) { float fl = 0.5 + 0.5 * sin((q.x + q.y) * 2.2 - vlT * 1.1); fl *= fl; fl = 0.22 + 0.95 * fl * fl;
                 totalEmissiveRadiance += vHu * (ln * (fl * 0.42 * abPulse + tch * 1.5) + tch * 0.10 * dot(acc, vec3(1.2))) * smoothstep(0.5, 0.25, slope) * smoothstep(40.0, 22.0, cd); }
             }
+            #endif
             vec3 tn = nacc.xyz * 2.0 - 1.0; float troughness = nacc.w;`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(clamp(troughness, 0.35, 1.0), 0.9, vW1.y);')
           .replace('#include <normal_fragment_maps>', `{ vec3 wn = normalize(vec3(1.0,0.0,0.0) * tn.x * 0.9 + vec3(0.0,0.0,1.0) * tn.y * 0.9 + vWN * tn.z); normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
@@ -1411,21 +1417,24 @@ export class World {
   }
 
   // 하늘 굽기: 첫 프레임엔 통째로, 그 뒤로는 띠 4개를 돌아가며 (프레임당 1/4)
+  skyBandN() { return Math.round((this.skyBands || 12) * 1.5); }
   bakeSky(renderer) {
     if (!this.skyRT) return;
-    const NB = Math.round((this.skyBands || 12) * 1.5), rt = this.skyRT, H4 = Math.ceil(rt.height / NB), prev = renderer.getRenderTarget();
-    if (this.skyBand < 0) { rt.scissorTest = false; this.skyBand = 0; }
-    else { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % NB; }
-    renderer.setRenderTarget(rt); renderer.render(this.skyBakeScene, this.skyBakeCam); renderer.setRenderTarget(prev);
+    const NB = this.skyBandN(), rt = this.skyRT, H4 = Math.ceil(rt.height / NB), prev = renderer.getRenderTarget();
+    if (this.skyBand < 0) { this.skyRush = NB; this.skyBand = 0; }   // 시간이 건너뛰면 몇 프레임 동안 네 띠씩 서둘러 굽는다 (통째로 구우면 내장 그래픽이 멈칫한다)
+    const n = this.skyRush > 0 ? 4 : 1; if (this.skyRush > 0) this.skyRush -= n; if (this.skyBand >= NB) this.skyBand = 0;
+    renderer.setRenderTarget(rt);
+    for (let i = 0; i < n; i++) { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % NB; renderer.setRenderTarget(rt); renderer.render(this.skyBakeScene, this.skyBakeCam); }
+    renderer.setRenderTarget(prev);
   }
   cull(cam) {
     cam.updateMatrixWorld(); _pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm);
     const fogFar = (this.scene.fog ? this.scene.fog.far : 400) + 15;
     this.cullT = (this.cullT || 0) + 1;
     const lc = this._lc || (this._lc = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion(), f: 0 });
-    const moved = lc.p.distanceToSquared(cam.position) > 0.09 || Math.abs(lc.q.dot(cam.quaternion)) < 0.99996 || Math.abs(lc.f - fogFar) > 2;
-    if (moved && this.cullT % 2 === 0) { lc.p.copy(cam.position); lc.q.copy(cam.quaternion); lc.f = fogFar; }
-    for (const c of this.cullers || []) if (c.dirty || (moved && this.cullT % 2 === 0)) { c.update(cam, fogFar); c.dirty = false; }
+    const first = lc.p.x > 1e8, moved = first || lc.p.distanceToSquared(cam.position) > 0.09 || Math.abs(lc.q.dot(cam.quaternion)) < 0.99996 || Math.abs(lc.f - fogFar) > 2;
+    if (moved && (first || this.cullT % 2 === 0)) { lc.p.copy(cam.position); lc.q.copy(cam.quaternion); lc.f = fogFar; }
+    for (const c of this.cullers || []) if (c.dirty || (moved && (first || this.cullT % 2 === 0))) { c.update(cam, fogFar); c.dirty = false; }
     if (this.grassField && (moved || this.grassField.pending) && this.cullT % 3 === 0) this.grassField.update(cam);
   }
   // ---------- 낮밤 갱신 (phase 0~1)

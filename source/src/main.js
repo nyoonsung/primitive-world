@@ -36,11 +36,14 @@ const MODEL_NAMES = ['primal-human', 'heroine-caveman', 'weapon-wood-club', 'wea
   'wild-rabbit', 'wild-deer', 'wild-boar', 'wild-wolf', 'swamp-crocodile', 'giant-bear', 'giant-eagle', 'saber-predator'];
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches;
-const quality = { low: coarse || params.has('low'), shadows: !params.has('low'), shadowSize: coarse ? 1024 : 2048 };
+// 안전 단계: 그래픽 장치가 끊긴 적이 있으면 1(가벼움) → 2(최소)로 내려서 연다. 설정에서 화질을 고르면 풀린다
+const SAFE = (() => { try { const s = JSON.parse(localStorage.getItem('primalwild.safe') || '{}'); return params.has('safe') ? +params.get('safe') || 1 : Date.now() - (s.t || 0) < 7 * 864e5 ? s.lv | 0 : 0; } catch (e) { return 0; } })();
+const quality = { safe: SAFE, low: coarse || params.has('low'), shadows: !params.has('low'), shadowSize: coarse ? 1024 : 2048 };
 // 터치 기기 중간 단계: 지오메트리는 가볍게, 후처리(빛 번짐·햇살·플레어)는 가벼운 판으로 켠다. 프레임이 못 버티면 자동으로 끈다
 quality.mid = coarse && !params.has('low') && !params.has('nopost') && Math.min(screen.width, screen.height) >= 700;
 try { if (localStorage.getItem('primalwild.low') === '1') quality.low = true; } catch (e) { }
-quality.shadows = !quality.low || !coarse;
+if (SAFE > 1) quality.low = true;
+quality.shadows = (!quality.low || !coarse) && SAFE < 2;
 
 // ---------- 렌더러
 // 꺼져 있는(또는 닿지 않는) 점광원은 계산을 건너뛴다: 원래는 밝기 0 인 불빛도 픽셀마다 끝까지 계산한다
@@ -48,7 +51,9 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 const canvas = $('c');
 // 화면 버퍼 안티앨리어싱은 후처리를 안 쓰는 PC(성능 단계)에서만 — 후처리를 쓰면 합성 한 장에 4배 버퍼를 쓰는 낭비였다
 const wantAA = (() => { if (quality.low) return false; let s = {}; try { s = JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { } return s.post === 'off' || s.preset === 'perf'; })();
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: wantAA, powerPreference: 'high-performance' });
+let renderer; try { renderer = new THREE.WebGLRenderer({ canvas, antialias: wantAA && !SAFE, powerPreference: 'high-performance' }); } catch (e) {
+  document.querySelector('#load .box').innerHTML = '<h1 class="disp">원시의 경계</h1><p>브라우저가 3D 그래픽을 열지 못했다.</p><p style="font-size:13px;opacity:.75;line-height:1.7">크롬 창을 모두 닫았다가 다시 열면 대부분 해결된다.<br>그래도 안 되면 설정 › 시스템의 “그래픽 가속 사용”이 켜져 있는지 확인해 줘.</p><button class="btn pri" onclick="location.reload()">다시 불러오기</button>'; throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.low ? 1 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = quality.shadows; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
@@ -105,7 +110,7 @@ async function loadImageData(url, S) {
 }
 const slow = (p, ms = 45000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), ms))]);
 async function loadTextures() {
-  const T = {}, S = quality.low ? 512 : 1024;
+  const T = {}, S = quality.low || SAFE ? 512 : 1024; if (SAFE > 1) { G.tex = T; return; }
   const msg = $('lmsg');
   try {
     msg.textContent = '땅의 질감을 입히는 중…';
@@ -250,7 +255,7 @@ function setupWorld() {
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
     player: () => player, openSheet: (html, m) => { G.modal = m || 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); const c = $('closeM'); if (c) c.onclick = closeModal; } });
   Sea.init(G, { scene, fx, sfx, world, player: () => player, toast: (...a) => toast(...a), groundAt: (x, z) => builds.groundAt(x, z, 99), onWin: () => { checkQuest(); startEnding(); } });
-  Abyss.init(G, { scene, world, renderer, camera, fx, low: quality.low, pixU: { value: 600 }, spawn, populate: () => populate(false), toast: (...a) => toast(...a), addItem: (k, n, s) => addItem(k, n, s), renderInv: () => renderInv(), save: () => writeSave(), costText, look: (y) => { camYaw = y; camPitch = 0.1; if (player) player.yaw = y; camPos.copy(player.pos).add(new THREE.Vector3(0, 4, 4)); },
+  Abyss.init(G, { warm: (g) => warm(g), scene, world, renderer, camera, fx, low: quality.low, pixU: { value: 600 }, spawn, populate: () => populate(false), toast: (...a) => toast(...a), addItem: (k, n, s) => addItem(k, n, s), renderInv: () => renderInv(), save: () => writeSave(), costText, look: (y) => { camYaw = y; camPitch = 0.1; if (player) player.yaw = y; camPos.copy(player.pos).add(new THREE.Vector3(0, 4, 4)); },
     openSheet: (html) => { G.modal = 'ev'; if (document.pointerLockElement) document.exitPointerLock(); $('sheet').innerHTML = html; $('modal').classList.remove('hide'); $('closeM').onclick = closeModal; } });
   G.ambient = new Ambient(scene, world.time.u);
   // 바닥을 깐 곳엔 풀이 뚫고 올라오지 않게
@@ -259,7 +264,7 @@ function setupWorld() {
     builds.addPiece = (sp, hp) => { const r = ap(sp, hp); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; };
     builds.removePiece = (sp, k) => { const r = rp(sp, k); world.grassField?.invalidate(sp.cx * CELL + 1, sp.cz * CELL + 1); return r; }; }
   // 저사양에서도 풀은 켠다 (반경을 줄여서) — 흙바닥이 휑하지 않게
-  if (G.tex.sky) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(G.tex.sky).texture; pm.dispose(); }
+  if (G.tex.sky && SAFE < 2) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(G.tex.sky).texture; pm.dispose(); }
   // 후처리(블룸) 패스는 비용 대비 효과가 작아 끔 — 직접 렌더
 }
 // ---------- 후처리: 블룸 + 색보정 + 비네트
@@ -300,7 +305,7 @@ const PRESETS = {
   perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 17, treeFar: 50, terr: 16, lights: 2, aa: 0, lite: true, bands: 24 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
-function PR() { return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
+function PR() { if (SAFE) return PRESETS.perf; return PRESETS[SET.preset === 'auto' ? autoTier() : SET.preset] || PRESETS.balanced; }
 G.PR = PR; G.GPU = GPU;
 // 균형·성능 단계: 그림자 표본 5번 → 1번 (하드웨어가 4칸을 섞어 주므로 가장자리는 여전히 부드럽다). 모든 재질의 모든 픽셀에 걸리는 비용이라 효과가 크다
 if (PR().lite) THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise\( gl_FragCoord\.xy \) \* PI2;\s*shadow = \([\s\S]*?\) \* 0\.2;/, 'shadow = texture( shadowMap, vec3( shadowCoord.xy, shadowCoord.z ) );');
@@ -428,21 +433,44 @@ function ensurePost() {
   const on = world && (SET.post === 'on' || (SET.post === 'auto' && PR().post > 0 && (!quality.low || quality.mid) && !quality.noPost));
   if (on && !post) { try { post = new Post(renderer, quality.low, PR().aa); } catch (e) { quality.noPost = true; } } return on && post;
 }
-function precompile(obj, target) {
-  const use = ensurePost(), prev = renderer.getRenderTarget(); let p = Promise.resolve();
-  try { renderer.toneMapping = use ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping; if (use) { if (!post.size) post.setSize(); renderer.setRenderTarget(post.main); } p = renderer.compileAsync(obj, camera, target); } catch (e) { console.warn(e); }
-  renderer.setRenderTarget(prev); return p;
+// GPU 가 앞선 일을 끝낼 때까지 기다린다 (일이 쌓여 드라이버가 멈추는 것을 막는다)
+async function gpuIdle(max = 4000) {
+  const gl = renderer.getContext(); if (gl.isContextLost()) throw new Error('context'); const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); const t = performance.now();
+  for (; ;) { await new Promise(k => setTimeout(k, 4)); if (!s || gl.isContextLost()) break; const st = gl.clientWaitSync(s, 0, 0); if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED || st === gl.WAIT_FAILED || performance.now() - t > max) break; }
+  try { gl.deleteSync(s); } catch (e) { }
+}
+let warmRT = null;
+// 재질을 몇 개씩만 컴파일하고 작은 화면에 한 번씩 그려 본다: 셰이더·텍스처·정점이 조금씩 올라가 첫 화면에서 한꺼번에 몰리지 않는다
+async function warm(root, { batch = 3, onProg, draw = true } = {}) {
+  const use = ensurePost(); if (use && !post.size) post.setSize(); warmRT = warmRT || new THREE.WebGLRenderTarget(32, 32, use ? { type: post.main.texture.type, format: post.main.texture.format, samples: post.main.samples } : {});
+  const seen = new Set(), list = [], all = []; root.traverse(o => { if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || !o.material) return; all.push(o); let nw = false; for (const mt of [].concat(o.material)) { const k = mt.uuid + !!o.isInstancedMesh + !!o.isSkinnedMesh + !!o.receiveShadow; if (!seen.has(k)) { seen.add(k); nw = true; } } if (nw) list.push(o); });
+  const inScene = (() => { let p = root; while (p.parent) p = p.parent; return p === scene; })(), tm = renderer.toneMapping, su = renderer.shadowMap.needsUpdate;
+  for (let i = 0; i < list.length; i += batch) {
+    const part = list.slice(i, i + batch); G.step = `셰이더 ${i}/${list.length} ${part.map(o => o.material.name || o.material.type || '').join(',').slice(0, 50)}`; onProg?.(i, list.length);
+    const prev = renderer.getRenderTarget(); let ps = []; renderer.toneMapping = use ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping; renderer.setRenderTarget(use ? warmRT : null);
+    try { ps = part.map(o => renderer.compileAsync(o, camera, scene).catch(() => { })); } catch (e) { console.warn(e); } renderer.setRenderTarget(prev);
+    await Promise.race([Promise.all(ps), new Promise(k => setTimeout(k, 9000))]);
+    if (draw && inScene) {
+      const st = []; for (const o of all) { st.push([o, o.layers.mask]); o.layers.mask = 0; }
+      const par = []; for (const o of part) { o.layers.mask = 1; const c = o.isInstancedMesh ? o.count : -1, fc = o.frustumCulled; if (c >= 0) o.count = Math.min(1, o.instanceMatrix.count); o.frustumCulled = false; const vis = []; for (let p = o; p; p = p.parent) if (!p.visible) { vis.push(p); p.visible = true; } par.push([o, c, fc, vis]); }
+      try { renderer.shadowMap.needsUpdate = false; if (use) { renderer.setRenderTarget(warmRT); renderer.render(scene, camera); } } catch (e) { console.warn(e); }
+      for (const [o, c, fc, vis] of par) { if (c >= 0) o.count = c; o.frustumCulled = fc; for (const p of vis) p.visible = false; } for (const [o, k] of st) o.layers.mask = k; renderer.setRenderTarget(prev);
+    }
+    renderer.toneMapping = tm; await gpuIdle();
+  }
+  renderer.shadowMap.needsUpdate = su; onProg?.(list.length, list.length);
 }
 function startGame(charId, save) {
+  G.step = '게임';
   goFull(); G.vm = vm; setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
   setTimeout(selfCheck, 5000);
-  setTimeout(() => { try { precompile(scene).catch(() => { }); } catch (e) { } }, 300);
+  setTimeout(() => warm(scene, { batch: 1, draw: false }).catch(() => { }), 400);
   // 동물·무기 모델과 1인칭 손 셰이더도 미리 컴파일: 처음 마주칠 때 화면이 멈칫하는 걸 막는다
   setTimeout(() => { try {
     const grp = new THREE.Group(); for (const k in G.models) { const o = G.models[k]; if (o && !o.parent) grp.add(o); }
     const vg = vm.g, vv = []; vg.traverse(o => { vv.push([o, o.visible]); o.visible = true; }); grp.add(vg);
     const back = () => { for (const c of [...grp.children]) grp.remove(c); camera.add(vg); for (const [o, v] of vv) o.visible = v; };
-    precompile(grp, scene).then(back, back);
+    warm(grp, { batch: 1, draw: false }).then(back, back);
   } catch (e) { console.warn(e); } }, 1500);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
@@ -1601,6 +1629,7 @@ function openSettings() {
   const parse = (v) => v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
   $('sheet').querySelectorAll('.seg').forEach(sg => sg.querySelectorAll('button').forEach(b => b.onclick = () => {
     const k = sg.dataset.k, v = parse(b.dataset.v);
+    if (k === 'preset') { try { localStorage.removeItem('primalwild.safe'); } catch (e) { } if (SAFE) toast('새로고침하면 고른 화질로 열린다', 'good'); }
     if (k === 'fp') setFP(!!v, true); else SET[k] = v;
     sg.querySelectorAll('button').forEach(x => x.classList.toggle('pri', x === b));
     saveSet(); applySettings();
@@ -2099,12 +2128,20 @@ G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEndin
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
-function bootError(e) {
+const VER = 'v5.5';
+function bootError(e, diag) {
   console.error(e); const l = $('load'); l.classList.remove('hide'); const b = l.querySelector('.box');
-  b.innerHTML = `<h1 class="disp">원시의 경계</h1><p>게임을 여는 중에 문제가 생겼다.</p><p style="font-size:12px;opacity:.7;max-width:420px;margin:8px auto;word-break:break-all">${String(e && e.message || e).replace(/</g, '&lt;').slice(0, 220)}</p><button class="btn pri" id="reBoot">다시 불러오기</button>`; $('reBoot').onclick = () => location.reload();
+  b.innerHTML = `<h1 class="disp">원시의 경계</h1><p>게임을 여는 중에 문제가 생겼다.</p><p style="font-size:12px;opacity:.7;max-width:420px;margin:8px auto;word-break:break-all">${String(e && e.message || e).replace(/</g, '&lt;').slice(0, 220)}</p>${diag ? `<p style="font-size:11px;opacity:.55;max-width:460px;margin:6px auto 14px;word-break:break-all">${diag.replace(/</g, '&lt;')}</p>` : ''}<button class="btn pri" id="reBoot">다시 불러오기</button>`; $('reBoot').onclick = () => location.reload();
 }
 // 그래픽 장치가 끊기면(드라이버 재시작 등) 하얗거나 검은 화면에 갇히지 않고 안내한다
-renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); try { if (G.state === 'play') writeSave(); } catch (_) { } bootError(new Error('그래픽 장치 연결이 끊겼다. 다시 불러오면 이어서 할 수 있다.')); });
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault(); if (G.lost) return; G.lost = true; try { if (G.state === 'play') writeSave(); } catch (_) { }
+  let s = {}; try { s = JSON.parse(localStorage.getItem('primalwild.safe') || '{}'); } catch (_) { } const now = Date.now(), n = now - (s.t || 0) < 180000 ? (s.n | 0) + 1 : 1, lv = Math.min(2, SAFE + 1);
+  try { localStorage.setItem('primalwild.safe', JSON.stringify({ lv, t: now, n })); } catch (_) { }
+  const diag = `${VER} · 안전 ${SAFE} · ${G.state || '준비'} · ${G.step || '-'} · ${(performance.now() / 1000).toFixed(0)}초 · ${GPU.slice(0, 80)}`;
+  if (n <= 2) { bootError(new Error('그래픽 장치가 잠시 멈췄다. 더 가벼운 화면으로 다시 여는 중…'), diag); setTimeout(() => location.reload(), 3000); }
+  else bootError(new Error('그래픽 장치가 자꾸 멈춘다. 게임이 열린 다른 탭을 닫고 크롬을 껐다 켠 뒤 다시 열어 줘. 아래 글자를 찍어서 보내 주면 원인을 찾을 수 있다.'), diag);
+});
 // 자가 점검: 화면이 통째로 하얗게 나오면 후처리를 끄고 단순한 그리기로 돌아간다
 function selfCheck() {
   try { if (!post || quality.noPost) return; renderFrame(); const c = document.createElement('canvas'); c.width = 32; c.height = 18; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(renderer.domElement, 0, 0, 32, 18); const d = x.getImageData(0, 0, 32, 18).data; let w = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) w++;
@@ -2121,10 +2158,15 @@ function selfCheck() {
   G.state = 'title';
   buildTitle();
   if (Cloud.loggedIn()) Cloud.sync().then(ch => { if (G.state === 'title') buildTitle(); });
-  // 셰이더 미리 준비 (끝날 때까지 로딩 화면을 유지하되, 오래 걸리면 그냥 시작한다)
-  $('lmsg').textContent = '빛과 그림자를 준비하는 중…'; await new Promise(r => setTimeout(r, 30));
-  await Promise.race([Promise.all([precompile(scene), renderer.compileAsync(world.skyBakeScene, world.skyBakeCam)]).catch(e => console.warn(e)), new Promise(r => setTimeout(r, 20000))]);
-  $('load').classList.add('hide'); $('title').classList.remove('hide');
-  requestAnimationFrame(frame); setTimeout(selfCheck, 1500);
-  } catch (e) { bootError(e); }
+  // 그래픽 준비를 잘게 나눠서: 하늘 굽기 → 셰이더·텍스처 → 그림자. 첫 화면에 일이 몰리지 않는다
+  { const bar = (k, t) => { $('lmsg').textContent = t; $('lfill').style.width = Math.round(k * 100) + '%'; };
+    camera.position.set(0, H(0, 0) + 3.2, 10); camera.lookAt(0, H(0, 0) + 1.2, 0.8); camera.updateMatrixWorld(); world.updateSky(0.585, new THREE.Vector3(), 0); world.cull(camera); world.cull(camera);
+    G.step = '하늘 셰이더'; await Promise.race([renderer.compileAsync(world.skyBakeScene, world.skyBakeCam).catch(() => { }), new Promise(r => setTimeout(r, 15000))]);
+    const nb = world.skyBandN(); for (let i = 0; i < nb; i++) { G.step = `하늘 ${i}/${nb}`; world.bakeSky(renderer); bar(i / nb * 0.3, '하늘을 그리는 중…'); await gpuIdle(); }
+    await warm(scene, { onProg: (a, n) => bar(0.3 + a / n * 0.65, `빛과 그림자를 준비하는 중… ${a}/${n}`) });
+    G.step = '첫 화면'; if (!G.lost) { renderer.shadowMap.needsUpdate = true; renderFrame(); await gpuIdle(); } }
+  if (G.lost) return;
+  $('load').classList.add('hide'); if (G.state === 'title') $('title').classList.remove('hide');
+  G.step = '타이틀'; requestAnimationFrame(frame); setTimeout(selfCheck, 1500);
+  } catch (e) { if (!G.lost) bootError(e); }
 })();

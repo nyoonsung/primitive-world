@@ -14,7 +14,7 @@ async def main():
         await pg.goto(f'http://localhost:{port}/index.html'); await pg.evaluate(f"localStorage.setItem('primalwild.settings',JSON.stringify({{preset:'{preset}'}}));localStorage.setItem('primalwild.fp','{"1" if tag.endswith("fp") else "0"}')")
         await pg.reload(); await pg.wait_for_function("__G.state==='title'",timeout=90000); await pg.wait_for_timeout(4000); await pg.screenshot(path=f'/tmp/st_{tag}_title.png',timeout=90000); print('title',await pg.evaluate(CNT)); print('hook',await pg.evaluate("(()=>{const r=__G.dbg.renderer(),gl=r.getContext();const P=r.info.programs;let n=0,t=0,ex='';for(const p of P){const src=gl.getShaderSource(p.fragmentShader)||'';t++;if(/_nan/.test(src))n++;else ex=src.slice(0,200)}return n+'/'+t+' '+ex})()"))
         await pg.evaluate("document.getElementById('startBtn').click()"); await pg.wait_for_timeout(3000)
-        if ab: await pg.evaluate("(()=>{const G=__G;G.tools.iron_pick=true;G.Abyss.st().open=true;G.Abyss.travel(true)})()"); await pg.wait_for_timeout(9000)
+        if ab: await pg.evaluate("(()=>{const G=__G;G.tools.iron_pick=true;G.Abyss.st().open=true;G.Abyss.travel(true)})()"); await pg.wait_for_timeout(16000)
         for n,x,z,y,ph in V:
             await pg.evaluate(f"(()=>{{const G=__G;G.invuln=99;G.hp=G.maxHp;G.phase={ph};G.clock=G.DAY*{ph};G.player.pos.set({x},G.builds.groundAt({x},{z},50),{z});G.dbg.setCam({y},0.0)}})()")
             await pg.wait_for_timeout(6000); await pg.screenshot(path=f'/tmp/st_{tag}_{n}.png',timeout=90000); print(n,await pg.evaluate(CNT))
