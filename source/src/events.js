@@ -267,7 +267,7 @@ export const Ev = {
     // 하늘: 날씨에 따라 구름이 덮이고, 비가 그친 뒤 낮이면 한동안 무지개
     if (w.skyU?.cover) {
       const su = w.skyU;
-      su.cover.value += ((S.weather === 'rain' ? 0.9 : S.weather === 'snow' ? 0.8 : S.weather === 'fog' ? 0.62 : 0.42 + 0.12 * Math.sin(G.day * 1.7)) - su.cover.value) * 0.01;
+      su.cover.value += ((S.weather === 'rain' ? 0.9 : S.weather === 'snow' ? 0.8 : S.weather === 'fog' ? 0.62 : 0.49 + 0.08 * Math.sin(G.day * 1.7)) - su.cover.value) * 0.01;
       su.wet.value = k;
       if (S.weather === 'rain') O.rainT = 1; else if (O.rainT > 0) O.rainT = Math.max(0, O.rainT - 1 / 6000);
       const sy = su.sunDir.value.y;

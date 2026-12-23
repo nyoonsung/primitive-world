@@ -242,30 +242,41 @@ function blobTree(kind, ref) {
 }
 // 꼭짓점 조명: 풀·잎처럼 겹겹이 쌓이는 식물은 해·그림자·모닥불 빛을 꼭짓점에서 한 번만 계산한다.
 // (픽셀마다 계산하면 가려질 잎까지 전부 값을 치른다) 균형·성능 단계에서 켠다.
-export const VLIT = { on: false, mats: [], env: { value: 0.6 } };
+export const VLIT = { on: false, mats: [], env: { value: 0.6 }, time: { value: 0 }, cloud: { value: 0 } };
+// 흘러가는 구름 그림자: 텍스처 없이 사인 몇 번 — 꼭짓점에서만 계산하므로 거의 공짜다
+const CLOUDSH = `float cloudSh(vec2 p, float t){ return smoothstep(0.02, 0.5, sin(p.x*0.029+t*0.13+1.6*sin(p.y*0.023-t*0.05)) * sin(p.y*0.033-t*0.08+1.4*sin(p.x*0.019+t*0.04))); }
+`;
 export function setVertexLit(on) { if (VLIT.on === on) return; VLIT.on = on; for (const m of VLIT.mats) m.needsUpdate = true; }
 export function vertexLit(mat) {
   const pb = mat.onBeforeCompile, pk = mat.customProgramCacheKey; VLIT.mats.push(mat);
   mat.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (VLIT.on ? '|vl' : ''); };
   mat.onBeforeCompile = (sh, rn) => {
-    if (pb) pb(sh, rn); if (!VLIT.on) return; sh.uniforms.envI = VLIT.env;
+    if (pb) pb(sh, rn); if (!VLIT.on) return; sh.uniforms.envI = VLIT.env; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud;
     sh.vertexShader = sh.vertexShader.replace('#include <shadowmap_pars_vertex>', `#include <lights_pars_begin>
       #include <shadowmap_pars_vertex>
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
         uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
       #endif
-      varying vec3 vLit; uniform float envI;`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+      varying vec3 vLit; uniform float envI, vlT, vlC;
+      ${CLOUDSH}`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
       { vec3 nL = normalize( transformedNormal ); float shv = 1.0;
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
           if ( receiveShadow ) { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; sc.z += directionalLightShadows[ 0 ].shadowBias;
             if ( sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0 ) shv = textureLod( directionalShadowMap[ 0 ], sc, 0.0 ); }
         #endif
+        vec3 vlW = cameraPosition + ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz; shv *= 1.0 - cloudSh( vlW.xz, vlT ) * vlC;
         vLit = ambientLightColor;
         #if NUM_HEMI_LIGHTS > 0
           vLit += getHemisphereLightIrradiance( hemisphereLights[ 0 ], normalize( nL + viewMatrix[ 1 ].xyz * 0.7 ) ) + vec3( 0.62, 0.82, 1.06 ) * envI;   // 하늘 환경광 몫까지
         #endif
         #if NUM_DIR_LIGHTS > 0
           vLit += directionalLights[ 0 ].color * clamp( dot( nL, directionalLights[ 0 ].direction ) * 0.72 + 0.28, 0.0, 1.0 ) * shv;   // 얇은 잎은 빛이 새어 들어 그늘쪽도 완전히 검지 않다
+          // 역광 투과: 해를 마주 보면 잎과 풀이 속에서부터 금빛 연두로 빛난다
+          float bk = max( dot( normalize( mvPosition.xyz ), directionalLights[ 0 ].direction ), 0.0 ); bk *= bk;
+          vLit += directionalLights[ 0 ].color * vec3( 1.2, 1.05, 0.42 ) * bk * ( 0.45 + 0.9 * bk ) * ( 0.25 + 0.75 * shv );
+          // 바람결: 빛 띠가 풀밭과 숲 위를 쓸고 지나간다
+          float wv = sin( vlW.x * 0.16 + vlW.z * 0.10 - vlT * 1.25 + sin( vlW.z * 0.07 + vlT * 0.2 ) * 2.2 );
+          vLit *= 1.0 + smoothstep( 0.35, 1.0, wv ) * 0.26 * shv;
         #endif
         #if NUM_POINT_LIGHTS > 0
           for ( int pi = 0; pi < NUM_POINT_LIGHTS; pi ++ ) { vec3 lv = pointLights[ pi ].position - mvPosition.xyz; float ld = length( lv ); vLit += pointLights[ pi ].color * getDistanceAttenuation( ld, pointLights[ pi ].distance, pointLights[ pi ].decay ) * ( 0.35 + 0.65 * max( dot( nL, lv / ld ), 0.0 ) ); }
@@ -510,6 +521,10 @@ export class World {
           vec2 hz=normalize(d.xz+1e-4), sz=normalize(sunDir.xz+1e-4);
           float toward=max(dot(hz,sz),0.0);
           c += sunCol*golden*(pow(toward,3.0)*0.9+0.15)*pow(1.0-h,4.0)*0.85;
+          // 노을의 층: 주황 → 분홍 → 보라, 해 반대편엔 보랏빛 띠
+          c+=vec3(0.52,0.15,0.17)*golden*exp(-pow((h-0.17)*6.5,2.0))*(0.45+0.55*toward);
+          c+=vec3(0.13,0.045,0.26)*golden*exp(-pow((h-0.42)*4.0,2.0));
+          c+=vec3(0.20,0.08,0.22)*golden*(1.0-toward)*exp(-pow((h-0.09)*11.0,2.0));
           if(hasTex>0.5 && hdri>0.01){ vec2 su=vec2(atan(d.z,d.x)*0.15915+0.5, asin(clamp(max(d.y,0.004),-1.0,1.0))*0.31831+0.5); vec3 hd=texture2D(skyTex,su).rgb; hd=pow(hd,vec3(2.2)); c=mix(c, hd*1.05, dayAmt*hdri); }
           // 밤: 별(반짝임), 은하수, 오로라
           if(night>0.01 && d.y>-0.02){
@@ -602,8 +617,11 @@ export class World {
               c+=vis*sc*smoothstep(0.16,0.0,dd)*tw*(r>0.996?2.2:0.9)*night*smoothstep(0.0,0.15,d.y); }
           }
           float s=max(dot(d,sunDir),0.0); c+=sunCol*(smoothstep(0.9988,0.9995,s)*4.0*vis+pow(s,10.0)*(0.3+golden*0.5)+pow(s,200.0)*0.8*(0.35+0.65*vis));
-          float m=max(dot(d,moonDir),0.0); c+=vec3(0.85,0.9,1.0)*(smoothstep(0.9993,0.9996,m)*1.3*vis+pow(m,60.0)*0.15+pow(m,8.0)*0.05)*night;
-          gl_FragColor=vec4(c,1.0); }`,
+          float m=max(dot(d,moonDir),0.0); c+=vec3(0.85,0.9,1.0)*(smoothstep(0.9993,0.9996,m)*1.3*vis+pow(m,60.0)*0.24+pow(m,8.0)*0.07)*night;
+          gl_FragColor=vec4(c,1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), m);
     this.sky.frustumCulled = false; this.sky.renderOrder = 1.5;   // 하늘은 불투명한 것 다음에: 가려진 하늘은 칠하지 않는다
@@ -677,9 +695,9 @@ export class World {
       // 질감 섞기: 5겹을 전부 읽지 않고 가장 진한 땅 2겹 + 바위만 읽는다.
       // (윈도우 D3D 는 반복문 안의 texture() 를 분기와 무관하게 모두 실행해 픽셀당 15번을 읽고 있었다 → textureGrad 로 진짜 분기)
       const patch = (sh, lite) => {
-        sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI;
-        sh.vertexShader = 'attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
-        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; uniform float tNear, envI; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
+        sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud; sh.uniforms.sunK = this.skyU.dayAmt;
+        sh.vertexShader = CLOUDSH + 'uniform float vlT; varying float vCl; attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vCl = cloudSh(vWP.xz, vlT); vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
+        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; uniform float tNear, envI, vlT, vlC, sunK; varying float vCl; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
           ` + sh.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
@@ -708,19 +726,25 @@ export class World {
             acc = mix(acc, vec3(0.93, 0.95, 0.98), vW1.y * smoothstep(0.15, 0.0, slope - 0.25 * vW1.y));
             // 미리 구운 땅 지도: R 나무·바위 밑 그늘, G 색 얼룩, B 낙엽
             vec3 gm = textureLod(tG, (vWP.xz + 210.0) / 420.0, 0.0).rgb; float grs = clamp(g.x * 1.3, 0.0, 1.0) * (1.0 - vW1.y);
-            acc *= mix(vec3(1.0), mix(vec3(1.2, 1.06, 0.84), vec3(0.74, 0.92, 0.72), gm.g), max(grs, 0.35 * (1.0 - vW1.y)));
+            acc *= mix(vec3(1.0), mix(vec3(1.0, 1.02, 0.70), vec3(0.62, 0.86, 0.56), gm.g), max(grs, 0.35 * (1.0 - vW1.y)));
             acc = mix(acc, dot(acc, vec3(0.4)) * vec3(1.15, 0.78, 0.45), gm.b * 0.65 * (1.0 - vW1.y));
             acc *= mix(0.4, 1.0, gm.r);
+            if (vWP.y < 0.55 && vWP.x < 600.0) {   // 물가: 젖은 모래는 짙게, 물속 바닥엔 일렁이는 빛그물
+              acc *= mix(0.55, 1.0, smoothstep(0.05, 0.5, vWP.y + 0.06 * sin(vWP.x * 0.7 + vlT * 0.8)));
+              if (vWP.y < 0.0) { vec2 q = vWP.xz * 1.5; float a = sin(q.x + 1.4 * sin(q.y * 0.9 + vlT) + vlT * 0.7), b = sin(q.y * 1.15 + 1.4 * sin(q.x * 0.8 - vlT * 0.9) - vlT * 0.6);
+                float k = 1.0 - min(abs(a + b) * 0.6, 1.0); k *= k; acc *= 1.0 + k * k * 2.6 * sunK * smoothstep(0.0, -0.25, vWP.y) * smoothstep(-5.0, -1.0, vWP.y); }
+            }
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
             vec3 tn = nacc.xyz * 2.0 - 1.0; float troughness = nacc.w;`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(clamp(troughness, 0.35, 1.0), 0.9, vW1.y);')
           .replace('#include <normal_fragment_maps>', `{ vec3 wn = normalize(vec3(1.0,0.0,0.0) * tn.x * 0.9 + vec3(0.0,0.0,1.0) * tn.y * 0.9 + vWN * tn.z); normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directDiffuse *= 1.0 - vCl * vlC;');
         // 가벼운 재질엔 하늘 반사광을 상수로 더한다 (sky.jpg 윗반구 평균 밝기를 미리 계산한 값)
         if (lite) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.2095, 0.2952, 0.4303) * envI;');
       };
-      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr4';
+      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr5';
       const lmat = new THREE.MeshLambertMaterial({ vertexColors: true });
-      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite2';
+      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite3';
       this.setTerrainLite = (on) => { this.terrMat = on ? lmat : tmat; for (const t of this.terrain.children) t.material = this.terrMat; if (this.abyssTerrain) for (const t of this.abyssTerrain) t.material = this.terrMat; };
     }
     // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
@@ -759,7 +783,7 @@ export class World {
     cx.putImageData(img, 0, 0); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.NoColorSpace;
     const nrm = new THREE.TextureLoader().load('tex/waternormals.webp', t => { m.uniforms.hasN.value = 1; }); nrm.wrapS = nrm.wrapT = THREE.RepeatWrapping; nrm.colorSpace = THREE.NoColorSpace; nrm.anisotropy = 4;
     const S = this.skyU;
-    const u = { time: this.time.u, sunDir: S.sunDir, sunCol: S.sunCol, top: S.top, hor: S.hor, golden: S.golden, dayAmt: S.dayAmt, hasTex: S.hasTex, skyTex: S.skyTex, hdri: S.hdri, night: S.night,
+    const u = { time: this.time.u, sunDir: S.sunDir, sunCol: S.sunCol, top: S.top, hor: S.hor, golden: S.golden, dayAmt: S.dayAmt, hasTex: S.hasTex, skyTex: S.skyTex, hdri: S.hdri, night: S.night, moonDir: S.moonDir,
       light: { value: 1 }, shore: { value: tex }, nrm: { value: nrm }, hasN: { value: 0 }, skyBake: { value: this.skyRT.texture } };
     const WAVES = `
       const int NW = 5;
@@ -789,7 +813,7 @@ export class World {
           vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
           #include <fog_vertex>
         }`,
-      fragmentShader: `uniform float time, light, golden, dayAmt, hasTex, hdri, night, hasN; uniform vec3 sunDir, sunCol, top, hor; uniform sampler2D shore, nrm, skyTex;
+      fragmentShader: `uniform float time, light, golden, dayAmt, hasTex, hdri, night, hasN; uniform vec3 sunDir, sunCol, top, hor, moonDir; uniform sampler2D shore, nrm, skyTex;
         varying vec3 vW; varying vec3 vN; varying float vCrest, vDep, vSw;
         #include <fog_pars_fragment>
         uniform sampler2D skyBake;
@@ -808,7 +832,7 @@ export class World {
           vec3 r=reflect(-v,n); r.y=abs(r.y);
           vec3 refl=sky(r)*0.88;
           // 물빛: 얕은 곳은 옥빛, 깊은 곳은 짙은 남청색, 늪은 탁한 녹색
-          vec3 shallow=vec3(0.09,0.50,0.52), deep=vec3(0.02,0.13,0.21), swamp=vec3(0.16,0.22,0.12);
+          vec3 shallow=vec3(0.05,0.56,0.55), deep=vec3(0.012,0.12,0.24), swamp=vec3(0.16,0.22,0.12);
           vec3 body=mix(shallow,deep,smoothstep(0.02,0.5,vDep)); body=mix(body,swamp,vSw);
           // 물마루를 빛이 통과하는 산란광 (해를 등지고 볼 때 파도 끝이 옥빛으로 빛남)
           float sss=clamp(vCrest,0.0,1.0)*(0.35+0.65*pow(max(dot(-v.xz,normalize(sunDir.xz+1e-4)),0.0),2.0))*(1.0-night);
@@ -817,7 +841,8 @@ export class World {
           vec3 c=mix(body,refl,F);
           // 햇빛: 날카로운 반짝임 + 넓은 윤슬
           float sd=max(dot(r,sunDir),0.0); float up=step(0.0,sunDir.y);
-          c+=sunCol*(pow(sd,900.0)*9.0+pow(sd,90.0)*0.35)*up;
+          c+=sunCol*(pow(sd,900.0)*9.0+pow(sd,90.0)*0.5+pow(sd,14.0)*golden*0.22)*up;
+          float md=max(dot(r,moonDir),0.0); c+=vec3(0.55,0.68,1.0)*(pow(md,420.0)*4.0+pow(md,40.0)*0.22)*night;   // 달빛 길
           // 물마루 거품 + 물가 거품
           float fn=0.7, pat=0.0;
           if(hasN>0.5){ fn=texture2D(nrm,vW.xz/4.0+vec2(time*0.02,-time*0.012)).r; pat=smoothstep(0.52,0.7,fn)*smoothstep(0.42,0.66,texture2D(nrm,vW.xz/9.5-vec2(time*0.013,time*0.018)).g); }
@@ -826,8 +851,11 @@ export class World {
           float band=smoothstep(0.35,0.9,sin(fo*9.0-time*1.6)*0.5+0.5)*fo+smoothstep(0.75,1.0,fo)*0.8;
           foam=clamp(foam*0.8+band*(0.55+0.45*fn),0.0,1.0);
           c=mix(c,vec3(0.93,0.96,0.98)*(0.3+0.7*light),foam*0.75);
-          float a=mix(0.5,0.97,smoothstep(0.0,0.3,vDep)); a=max(a,F); a=max(a,foam*0.9);
+          c+=vec3(0.04,0.62,1.0)*(band*0.75+foam*0.5)*(0.4+0.8*fn)*night*(1.0-vSw)*smoothstep(90.0,20.0,dist);   // 밤바다: 부서지는 파도가 푸르게 빛난다
+          float a=mix(0.38,0.97,smoothstep(0.0,0.3,vDep)); a=max(a,F); a=max(a,foam*0.9);
           gl_FragColor=vec4(c,a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
           #include <fog_fragment>
         }`,
     });
@@ -1275,17 +1303,20 @@ export class World {
       sh.uniforms.time = this.time.u; sh.uniforms.grassR = uR;
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '').replace(/nonPerturbedNormal \*= faceDirection;/g, ''))
         .replace('#include <fog_fragment>', `#ifdef USE_FOG
-          { vec3 tv = normalize(vFogW - cameraPosition); float tl = pow(max(dot(tv, fogA.xyz), 0.0), 3.0); gl_FragColor.rgb += diffuseColor.rgb * fogB.rgb * tl * 1.3; }
+          { vec3 tv = normalize(vFogW - cameraPosition); float tl = pow(max(dot(tv, fogA.xyz), 0.0), 3.0); gl_FragColor.rgb += diffuseColor.rgb * fogB.rgb * tl * 0.5; }
         #endif
         #include <fog_fragment>`);
       sh.vertexShader = 'uniform float time, grassR;\n' + (cell ? 'attribute float aCell;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 wp = instanceMatrix * vec4(0.0,0.0,0.0,1.0);
-        float gust = sin(time*0.9 + wp.x*0.06 + wp.z*0.04) * 0.5 + 0.5;
+        float gust = smoothstep(-0.4, 1.0, sin(wp.x*0.16 + wp.z*0.10 - time*1.25 + sin(wp.z*0.07 + time*0.2)*2.2));
         float sway = (sin(time*2.1 + wp.x*0.5 + wp.z*0.35) * 0.6 + sin(time*3.7 + wp.z*0.9) * 0.25) * (0.35 + gust * 0.9);
         float gd = distance(wp.xz, cameraPosition.xz); transformed *= 1.0 - smoothstep(grassR * 0.7, grassR, gd) * 0.95;   // 풀밭 끝은 낮아지며 땅에 스며든다
         float k = transformed.y * transformed.y * ${amt};
-        transformed.x += sway * k + gust * k * 0.6; transformed.z += sway * k * 0.5;`)
+        transformed.x += sway * k + gust * k * 0.85; transformed.z += sway * k * 0.5 + gust * k * 0.4;`)
         + '';
+      if (cell) { sh.uniforms.nightK = this.skyU.night;   // 밤이면 꽃잎이 은은하게 빛난다
+        sh.fragmentShader = 'uniform float nightK, time;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          { float pt = clamp((max(diffuseColor.r, diffuseColor.b) - diffuseColor.g * 0.75) * 5.0, 0.0, 1.0); vec3 pc = diffuseColor.rgb / max(max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), 0.05); pc = pc * pc * mix(vec3(0.35, 0.8, 1.0), vec3(1.0), clamp((max(pc.r, pc.b) - min(pc.g, min(pc.r, pc.b))) * 2.0, 0.0, 1.0)); totalEmissiveRadiance += pc * pt * nightK * (0.62 + 0.3 * sin(time * 1.3 + vFogW.x * 0.6 + vFogW.z * 0.4)); }`); }
       if (cell) sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv.x += aCell * 0.25;');
     };
     const mk = (cell) => {
@@ -1386,17 +1417,17 @@ export class World {
     if (Math.abs(phase - (this.lastPh ?? phase)) > 0.01) this.skyBand = -1; this.lastPh = phase;   // 시간이 건너뛰면(잠 등) 하늘을 통째로 다시 굽는다
     // 시간대 팔레트: [시각, 하늘 위, 지평선, 햇빛, 세기, 반구 하늘, 반구 땅, 반구 세기, 밤, 물안개, HDRI, 노출]
     const K = [
-      [0.000, 0x34478a, 0xf6a27a, 0xff9658, 1.0, 0x9fb0d8, 0x4a3a2e, 0.55, 0.00, 0.55, 0.00, 1.06],
+      [0.000, 0x3a4c9c, 0xffa884, 0xff9c5c, 1.3, 0xa8b4e4, 0x54423a, 0.78, 0.00, 0.55, 0.00, 1.06],
       [0.050, 0x4c7cc2, 0xffc38c, 0xffb070, 1.9, 0xbcd2f0, 0x5a4630, 0.80, 0.00, 0.42, 0.20, 1.02],
       [0.130, 0x3f86d8, 0xcfe4f2, 0xfff0d8, 2.5, 0xcfe6ff, 0x5a4a30, 1.00, 0.00, 0.12, 0.70, 0.98],
       [0.320, 0x3a80d6, 0xc6e0f4, 0xfff7ea, 2.7, 0xd4e8ff, 0x5c4c32, 1.05, 0.00, 0.04, 0.78, 0.95],
       [0.480, 0x3f7ccc, 0xd8e2e4, 0xffe2b8, 2.45, 0xd0e0f4, 0x5e4a30, 0.95, 0.00, 0.05, 0.65, 0.97],
-      [0.560, 0x4a6cb4, 0xffbe78, 0xffa050, 2.1, 0xe0c8a8, 0x5a3c22, 0.80, 0.00, 0.12, 0.22, 1.00],
-      [0.615, 0x384486, 0xff7a52, 0xff6a3a, 1.25, 0xc89890, 0x4a2a20, 0.62, 0.00, 0.22, 0.00, 1.04],
-      [0.660, 0x1a2458, 0x6a4f8a, 0x8a6ab0, 0.35, 0x6878b0, 0x2a2230, 0.50, 0.55, 0.26, 0.00, 1.10],
-      [0.720, 0x060b1e, 0x16264a, 0x9ab4f0, 0.60, 0x5a74b0, 0x1c1c28, 0.44, 1.00, 0.30, 0.00, 1.18],
-      [0.950, 0x060b1e, 0x16264a, 0x9ab4f0, 0.60, 0x5a74b0, 0x1c1c28, 0.44, 1.00, 0.34, 0.00, 1.18],
-      [1.000, 0x34478a, 0xf6a27a, 0xff9658, 1.0, 0x9fb0d8, 0x4a3a2e, 0.55, 0.00, 0.55, 0.00, 1.06],
+      [0.560, 0x4a62bc, 0xffb068, 0xff9c48, 2.3, 0xe4bcb0, 0x5e3c2a, 0.85, 0.00, 0.12, 0.22, 1.00],
+      [0.615, 0x3a3a94, 0xff7a58, 0xff7a44, 1.6, 0xcc8eb0, 0x4e2a30, 0.76, 0.00, 0.22, 0.00, 1.04],
+      [0.660, 0x1c2468, 0x86529c, 0x9a74c8, 0.55, 0x7480cc, 0x32283c, 0.66, 0.55, 0.26, 0.00, 1.10],
+      [0.720, 0x07102c, 0x1a3260, 0xa4c0ff, 1.00, 0x6488d8, 0x202438, 0.66, 1.00, 0.30, 0.00, 1.18],
+      [0.950, 0x07102c, 0x1a3260, 0xa4c0ff, 1.00, 0x6488d8, 0x202438, 0.66, 1.00, 0.34, 0.00, 1.18],
+      [1.000, 0x3a4c9c, 0xffa884, 0xff9c5c, 1.3, 0xa8b4e4, 0x54423a, 0.78, 0.00, 0.55, 0.00, 1.06],
     ];
     let i = 0; while (i < K.length - 2 && phase > K[i + 1][0]) i++;
     const a = K[i], b = K[i + 1], t = clamp((phase - a[0]) / (b[0] - a[0]), 0, 1);
@@ -1410,7 +1441,7 @@ export class World {
     this.hemi.color.copy(mix(5)); this.hemi.groundColor.copy(mix(6)); this.hemi.intensity = lerp(a[7], b[7], t);
     this.mist = lerp(a[9], b[9], t); this.skyU.hdri.value = lerp(a[10], b[10], t); this.exposure = lerp(a[11], b[11], t);
     this.starMat.opacity = night * 0.55;
-    this.scene.fog.near = lerp(45, 18, night); this.scene.fog.far = lerp(220, 95, night);
+    this.scene.fog.near = lerp(45, 24, night); this.scene.fog.far = lerp(220, 135, night);
     // 태양 / 달 위치
     const dayT = clamp(phase / 0.64, 0, 1);
     const el = Math.sin(dayT * Math.PI) * 1.1 + 0.05;
@@ -1429,13 +1460,14 @@ export class World {
     const dayAmt = clamp(sunDir.y * 2.5, 0, 1) * (1 - night); this.skyU.dayAmt.value = dayAmt;
     const golden = (1 - smoothstep01(0.08, 0.55, sunDir.y)) * (1 - night); this.skyU.golden.value = golden;
     const zn = zoneAt(playerPos.x, playerPos.z);
-    this.auroraT = lerp(this.auroraT ?? 0, night * (zn === 'snow' ? 1 : 0.45), Math.min(1, dt * 0.5)); this.skyU.aurora.value = this.auroraT;
+    this.auroraT = lerp(this.auroraT ?? 0, night * (zn === 'snow' ? 1.15 : 0.8), Math.min(1, dt * 0.5)); this.skyU.aurora.value = this.auroraT;
     // 대기 셰이더 공유 값: 해 방향, 산란 색(노을엔 진하게, 밤엔 달빛), 물안개
     const sd = night > 0.5 ? moon : sunDir;
     ATM.a.x = sd.x; ATM.a.y = sd.y; ATM.a.z = sd.z; ATM.a.w = this.mist * (zn === 'swamp' ? 1.6 : zn === 'volcano' ? 0.4 : 1);
-    const sc = night > 0.5 ? c1.setRGB(0.12, 0.16, 0.26) : c1.copy(this.sun.color).multiplyScalar(0.35 + golden * 1.1);
+    const sc = night > 0.5 ? c1.setRGB(0.16, 0.24, 0.42) : c1.copy(this.sun.color).multiplyScalar(0.42 + golden * 1.25);
     ATM.b.x = sc.r; ATM.b.y = sc.g; ATM.b.z = sc.b; ATM.b.w = 2.0;
     this.scene.environmentIntensity = 0.12 + dayAmt * 0.5 + (1 - night) * 0.08; if (this.envI) this.envI.value = this.scene.environmentIntensity;
+    VLIT.time.value = this.time.u.value % 10000; VLIT.cloud.value = (1 - night) * 0.5 * (1 - (this.skyU.wet.value || 0)) * smoothstep01(0.02, 0.25, sunDir.y);
     this.sky.position.copy(playerPos); this.stars.position.copy(playerPos);
     this.flag.rotation.y = Math.sin(this.time.u.value * 2) * 0.2;
     return night;

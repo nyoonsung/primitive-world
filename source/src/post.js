@@ -67,7 +67,7 @@ export class Post {
         }
         if (ca > 0.0) { vec2 o = q0 * e2 * ca; c += vec3(texture2D(tMain, vUv + o).r - texture2D(tMain, vUv).r, 0.0, texture2D(tMain, vUv - o).b - texture2D(tMain, vUv).b); }
         vec3 wide = texture2D(tWide, vUv).rgb;
-        c += texture2D(tBloom, vUv).rgb * bloom * 0.6 + wide * (bloom * 0.8 + golden * 0.1 + night * 0.05);   // 넓은 번짐은 약하게 (화면이 뿌옇지 않게)
+        c += texture2D(tBloom, vUv).rgb * bloom * 0.6 + wide * (bloom * 0.8 + golden * 0.2 + night * 0.12);   // 넓은 번짐은 약하게 (화면이 뿌옇지 않게)
         c += texture2D(tShaft, vUv).rgb * sunCol * shaft;
         c += texture2D(tStreak, vUv).rgb * vec3(0.55, 0.75, 1.15) * streak;
         // 렌즈 플레어: 해가 보이면 해→화면 중심 선을 따라 고스트·무지개 고리·별빛 갈래
@@ -87,11 +87,14 @@ export class Post {
         }
         c = aces(c * exposure / 0.6);
         float l = dot(c, vec3(0.2126,0.7152,0.0722));
-        c = mix(vec3(l), c, 1.1);
-        c = mix(c, c*c*(3.0-2.0*c), 0.12);
-        c += vec3(0.024,0.012,-0.014) * smoothstep(0.35,1.0,l) + vec3(-0.008,0.002,0.02) * (1.0 - smoothstep(0.0,0.3,l));
-        c *= 1.0 - e2 * (0.55 + night * 0.25);
-        c = mix(c, c * vec3(1.06, 0.98, 0.88), golden * 0.35);
+        // 색보정: 옅은 색만 더 물들이고(바이브런스), 시간대마다 밝은 곳·어두운 곳의 색을 다르게 나눈다
+        float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        c = max(mix(vec3(l), c, 1.08 + 0.26 * (1.0 - sat)), 0.0);
+        c = mix(c, c*c*(3.0-2.0*c), 0.2);
+        float hiK = smoothstep(0.3, 1.0, l), loK = 1.0 - smoothstep(0.0, 0.38, l);
+        c += mix(mix(vec3(0.03,0.018,-0.012), vec3(0.085,0.028,-0.02), golden), vec3(-0.01,0.02,0.05), night) * hiK;
+        c += mix(mix(vec3(-0.004,0.010,0.026), vec3(0.022,0.002,0.040), golden), vec3(0.0,0.012,0.042), night) * loK * smoothstep(0.0, 0.05, l + 0.02);
+        c *= 1.0 - e2 * (0.34 + night * 0.16);
         c = srgb(clamp(c, 0.0, 1.0));
         c += (fract(sin(dot(vUv * 1000.0 + time, vec2(12.9898,78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(c, 1.0); }`,

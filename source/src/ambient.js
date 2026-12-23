@@ -47,7 +47,7 @@ void main(){
 }`;
 
 const KINDS = {
-  firefly: { kind: 0, n: 110, R: 26, mode: 0, ht: 2.2, spd: 0, amp: 1.2, size: 0.22, col: [0.75, 1.0, 0.35], col2: [1.0, 0.85, 0.3], add: true },
+  firefly: { kind: 0, n: 170, R: 26, mode: 0, ht: 2.2, spd: 0, amp: 1.2, size: 0.22, col: [0.75, 1.0, 0.35], col2: [1.0, 0.85, 0.3], add: true },
   mote: { kind: 1, n: 150, R: 15, mode: 0, ht: 4.5, spd: 0, amp: 0.9, size: 0.065, col: [1.0, 0.95, 0.8], col2: [1.0, 0.85, 0.6], add: true },
   leaf: { kind: 2, n: 60, R: 20, mode: 1, ht: 9, spd: 0.55, amp: 1.6, size: 0.2, col: [0.85, 0.55, 0.15], col2: [0.45, 0.62, 0.2], add: false },
   snow: { kind: 3, n: 420, R: 24, mode: 1, ht: 14, spd: 1.1, amp: 0.8, size: 0.11, col: [0.95, 0.97, 1.0], col2: [0.85, 0.9, 1.0], add: false },
