@@ -37,7 +37,7 @@ const MODEL_NAMES = ['primal-human', 'heroine-caveman', 'weapon-wood-club', 'wea
 const params = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches;
 // 안전 단계: 그래픽 장치가 끊긴 적이 있으면 1(가벼움) → 2(최소)로 내려서 연다. 설정에서 화질을 고르면 풀린다
-const SAFE = (() => { try { const s = JSON.parse(localStorage.getItem('primalwild.safe') || '{}'); return params.has('safe') ? +params.get('safe') || 1 : Date.now() - (s.t || 0) < 7 * 864e5 ? s.lv | 0 : 0; } catch (e) { return 0; } })();
+const SAFE = (() => { try { const s = JSON.parse(localStorage.getItem('primalwild.safe') || '{}'); return params.has('safe') ? +params.get('safe') || 1 : s.v === 56 && Date.now() - (s.t || 0) < 7 * 864e5 ? s.lv | 0 : 0; } catch (e) { return 0; } })();
 const quality = { safe: SAFE, low: coarse || params.has('low'), shadows: !params.has('low'), shadowSize: coarse ? 1024 : 2048 };
 // 터치 기기 중간 단계: 지오메트리는 가볍게, 후처리(빛 번짐·햇살·플레어)는 가벼운 판으로 켠다. 프레임이 못 버티면 자동으로 끈다
 quality.mid = coarse && !params.has('low') && !params.has('nopost') && Math.min(screen.width, screen.height) >= 700;
@@ -51,8 +51,22 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 const canvas = $('c');
 // 화면 버퍼 안티앨리어싱은 후처리를 안 쓰는 PC(성능 단계)에서만 — 후처리를 쓰면 합성 한 장에 4배 버퍼를 쓰는 낭비였다
 const wantAA = (() => { if (quality.low) return false; let s = {}; try { s = JSON.parse(localStorage.getItem('primalwild.settings') || '{}'); } catch (e) { } return s.post === 'off' || s.preset === 'perf'; })();
-let renderer; try { renderer = new THREE.WebGLRenderer({ canvas, antialias: wantAA && !SAFE, powerPreference: 'high-performance' }); } catch (e) {
-  document.querySelector('#load .box').innerHTML = '<h1 class="disp">원시의 경계</h1><p>브라우저가 3D 그래픽을 열지 못했다.</p><p style="font-size:13px;opacity:.75;line-height:1.7">크롬 창을 모두 닫았다가 다시 열면 대부분 해결된다.<br>그래도 안 되면 설정 › 시스템의 “그래픽 가속 사용”이 켜져 있는지 확인해 줘.</p><button class="btn pri" onclick="location.reload()">다시 불러오기</button>'; throw e;
+// 3D 화면 만들기: 설정을 낮춰 가며 네 번 시도하고, 브라우저가 잠시 막아 둔 상태면 풀릴 때까지 기다렸다가 저절로 다시 연다
+let renderer, glWhy = '';
+canvas.addEventListener('webglcontextcreationerror', (e) => { glWhy = e.statusMessage || glWhy; });
+{ const base = { alpha: true, depth: true, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false }; let gl = null;
+  for (const o of [{ antialias: wantAA && !SAFE, powerPreference: 'high-performance' }, { antialias: false }, { antialias: false, powerPreference: 'low-power' }, { antialias: false, failIfMajorPerformanceCaveat: false }]) { try { gl = canvas.getContext('webgl2', { ...base, ...o }); } catch (e) { } if (gl && !gl.isContextLost()) break; gl = null; }
+  if (gl) try { renderer = new THREE.WebGLRenderer({ canvas, context: gl }); } catch (e) { glWhy = String(e.message || e); }
+  if (!renderer) { waitGL(); throw new Error('WebGL 대기: ' + glWhy); } }
+function waitGL() {
+  const b = document.querySelector('#load .box'), t0 = Date.now(); b.innerHTML = '<h1 class="disp">원시의 경계</h1><p id="gw">그래픽을 다시 준비하는 중…</p><p style="font-size:13px;opacity:.75;line-height:1.7" id="gt">준비되면 저절로 열린다. 그대로 두면 된다.</p>';
+  const tick = () => { let g = null; try { const c = document.createElement('canvas'); c.addEventListener('webglcontextcreationerror', e => { glWhy = e.statusMessage || glWhy; }); g = c.getContext('webgl2', { failIfMajorPerformanceCaveat: false }); } catch (e) { }
+    if (g && !g.isContextLost()) { document.getElementById('gw').textContent = '준비됐다! 여는 중…'; setTimeout(() => location.reload(), 600); return; }
+    const s = Math.round((Date.now() - t0) / 1000); document.getElementById('gw').textContent = `그래픽을 다시 준비하는 중… ${s}초`;
+    if (s > 20 && !document.getElementById('gc')) { document.getElementById('gt').innerHTML = '크롬이 3D 그래픽을 꺼 둔 상태다. 바로 열려면 <b>주소창에 아래 글자를 붙여 넣고 Enter</b>를 누르면 된다. 크롬이 다시 켜지고 탭은 그대로 돌아온다.<br><button class="btn pri" id="gc" style="margin:14px 0 10px">chrome://restart 복사</button><br><span style="font-size:11px;opacity:.6" id="gy"></span>';
+      document.getElementById('gc').onclick = (e) => { const ok = () => { e.target.textContent = '복사됨 — 주소창에 붙여 넣기'; }; navigator.clipboard?.writeText('chrome://restart').then(ok, () => { e.target.textContent = 'chrome://restart'; }); }; }
+    const y = document.getElementById('gy'); if (y) y.textContent = glWhy.slice(0, 160); setTimeout(tick, 2500); };
+  setTimeout(tick, 1500);
 }
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.low ? 1 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
@@ -2129,7 +2143,7 @@ G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEndin
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
-const VER = 'v5.6.1';
+const VER = 'v5.6.2';
 function bootError(e, diag) {
   console.error(e); const l = $('load'); l.classList.remove('hide'); const b = l.querySelector('.box');
   b.innerHTML = `<h1 class="disp">원시의 경계</h1><p>게임을 여는 중에 문제가 생겼다.</p><p style="font-size:12px;opacity:.7;max-width:420px;margin:8px auto;word-break:break-all">${String(e && e.message || e).replace(/</g, '&lt;').slice(0, 220)}</p>${diag ? `<p style="font-size:11px;opacity:.55;max-width:460px;margin:6px auto 14px;word-break:break-all">${diag.replace(/</g, '&lt;')}</p>` : ''}<button class="btn pri" id="reBoot">다시 불러오기</button>`; $('reBoot').onclick = () => location.reload();
@@ -2138,7 +2152,7 @@ function bootError(e, diag) {
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault(); if (G.lost) return; G.lost = true; try { if (G.state === 'play') writeSave(); } catch (_) { }
   let s = {}; try { s = JSON.parse(localStorage.getItem('primalwild.safe') || '{}'); } catch (_) { } const now = Date.now(), n = now - (s.t || 0) < 180000 ? (s.n | 0) + 1 : 1, lv = Math.min(2, SAFE + 1);
-  try { localStorage.setItem('primalwild.safe', JSON.stringify({ lv, t: now, n })); } catch (_) { }
+  try { localStorage.setItem('primalwild.safe', JSON.stringify({ v: 56, lv, t: now, n })); } catch (_) { }
   const diag = `${VER} · 안전 ${SAFE} · ${G.state || '준비'} · ${G.step || '-'} · ${(performance.now() / 1000).toFixed(0)}초 · ${GPU.slice(0, 80)}`;
   if (n <= 2) { bootError(new Error('그래픽 장치가 잠시 멈췄다. 더 가벼운 화면으로 다시 여는 중…'), diag); setTimeout(() => location.reload(), 3000); }
   else bootError(new Error('그래픽 장치가 자꾸 멈춘다. 게임이 열린 다른 탭을 닫고 크롬을 껐다 켠 뒤 다시 열어 줘. 아래 글자를 찍어서 보내 주면 원인을 찾을 수 있다.'), diag);
