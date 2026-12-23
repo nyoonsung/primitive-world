@@ -78,7 +78,7 @@ class Campfire {
     const s = this.fuel > 0 ? 0.45 + 0.55 * Math.min(1, this.fuel / 40) : 0;
     this.strength = s;
     this.flames.forEach((f, i) => { const k = s * (0.75 + 0.25 * Math.sin(t * (9 + i) + i)); f.scale.set(k, k * (1 + 0.2 * Math.sin(t * 11 + i * 2)), k); f.visible = s > 0.02; });
-    this.ring.scale.setScalar(Math.max(0.01, this.R)); this.ring.material.opacity = 0.1 + night * 0.25;
+    this.ring.scale.setScalar(Math.max(0.01, this.R)); this.ring.material.opacity = 0.05 + night * 0.2;
     this.ring.visible = this.R > 0.5;
     if (s > 0 && fx) fx.fire(this.x, this.y, this.z, s);
   }
@@ -113,7 +113,7 @@ export class Builds {
     const fl = new THREE.ConeGeometry(0.26, 1.2, 7, 1, true); fl.translate(0, 0.6, 0);
     this.geo = {
       pebble: new THREE.DodecahedronGeometry(0.26, 0), log: new THREE.CylinderGeometry(0.1, 0.12, 1.3, 6), flame: fl,
-      ring: new THREE.RingGeometry(0.97, 1, 64), box: new THREE.BoxGeometry(1, 1, 1), post: new THREE.CylinderGeometry(0.12, 0.14, 1, 6),
+      ring: new THREE.RingGeometry(0.988, 1, 72), box: new THREE.BoxGeometry(1, 1, 1), post: new THREE.CylinderGeometry(0.12, 0.14, 1, 6),
       stake: (() => { const g = new THREE.ConeGeometry(0.07, 0.9, 5); g.translate(0, 0.45, 0); return g; })(),
     };
     // 미리보기(고스트)

@@ -75,7 +75,8 @@ export function camFadeFrag(sh, near, far) {
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(), _m4 = new THREE.Matrix4();
 // 인스턴스 버퍼는 앞쪽 count 개만 GPU 로 보낸다 (전체 배열을 매번 올리면 버스가 막힌다)
 function upl(attr, count) { if (attr.clearUpdateRanges) { attr.clearUpdateRanges(); attr.addUpdateRange(0, Math.max(1, count) * attr.itemSize); } attr.needsUpdate = true; }
-const SHM = new THREE.MeshBasicMaterial({ colorWrite: true });
+const SHM = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+const NI = new Int32Array(257), ND = new Float32Array(257);
 export class InstCuller {
   static proxy = false;   // 균형·성능: 그림자는 레이어 1의 단순한 대역이 드리우고, 본체는 화면에 보일 때만 그린다
   constructor(im, opt = {}) {
@@ -109,7 +110,7 @@ export class InstCuller {
     const L = this.lod, LA = L ? L.instanceMatrix.array : null, LC = L && L.instanceColor ? L.instanceColor.array : null;
     const L2 = this.lod2, L2A = L2 ? L2.instanceMatrix.array : null, L2C = L2 && L2.instanceColor ? L2.instanceColor.array : null, m2 = this.lod2Dist * this.lod2Dist;
     const SH = this.sh, SA = SH ? SH.instanceMatrix.array : null, SC = SH ? SH.instanceMatrix.count : 0; let sn = 0; if (SH && !SH.parent) (this.im.parent || SH).add?.(SH);
-    let n = 0, ln = 0, l2n = 0;
+    let n = 0, ln = 0, l2n = 0, nn = 0;
     for (let i = 0; i < this.n; i++) {
       const p = i * 4, r = this.P[p + 3];
       if (r === 0) continue;
@@ -121,10 +122,15 @@ export class InstCuller {
       if ((SH || d2 > 2025) && !_fr.intersectsSphere(_sph)) continue;
       if (L2 && d2 > m2) { L2A.set(this.M.subarray(i * 16, i * 16 + 16), l2n * 16); if (this.C && L2C) L2C.set(this.C.subarray(i * 3, i * 3 + 3), l2n * 3); l2n++; continue; }   // 먼 나무: 불투명 덩어리 (잎 구멍 판정·겹침이 없어 훨씬 싸다)
       const toLod = L && d2 > l2;
+      if (L && !toLod) { NI[nn] = i; ND[nn++] = d2; if (nn < 256) continue; nn--; }
       const dst = toLod ? LA : A, k = toLod ? ln++ : n++;
       dst.set(this.M.subarray(i * 16, i * 16 + 16), k * 16);
       if (this.C) (toLod ? LC : AC)?.set(this.C.subarray(i * 3, i * 3 + 3), k * 3);
       if (!toLod) for (const x of this.X) x.a.array.set(x.src.subarray(i * x.s, i * x.s + x.s), k * x.s);
+    }
+    if (nn) {   // 가까운 나무는 앞에서부터 그려 가려진 잎을 일찍 버린다
+      for (let a = 1; a < nn; a++) { const d = ND[a], i = NI[a]; let b = a - 1; while (b >= 0 && ND[b] > d) { ND[b + 1] = ND[b]; NI[b + 1] = NI[b]; b--; } ND[b + 1] = d; NI[b + 1] = i; }
+      for (let a = 0; a < nn; a++) { const i = NI[a], k = n++; A.set(this.M.subarray(i * 16, i * 16 + 16), k * 16); if (AC) AC.set(this.C.subarray(i * 3, i * 3 + 3), k * 3); for (const x of this.X) x.a.array.set(x.src.subarray(i * x.s, i * x.s + x.s), k * x.s); }
     }
     if (SH) { SH.count = sn; upl(SH.instanceMatrix, sn); }
     this.im.count = n; upl(this.im.instanceMatrix, n); if (AC) upl(this.im.instanceColor, n);
@@ -135,13 +141,15 @@ export class InstCuller {
 }
 
 // ---------- 잎 카드 나무: 가지·잎 텍스처를 붙인 판을 여러 장 겹쳐 부드럽고 사실적인 실루엣을 만든다
+const OAK_LOBES = [[0.05, 4.35, 0, 1.25], [1.2, 3.55, 0.35, 1.0], [-1.05, 3.7, 0.65, 1.05], [0.25, 3.45, -1.2, 0.98], [-0.85, 3.15, -0.8, 0.85], [0.45, 3.1, 1.15, 0.85]];
 function cardTree(kind, detail) {
+  let lobe = null;
   const pos = [], nor = [], uv = [], col = [];
   const C = kind === 'pine' ? new THREE.Vector3(0, 3.2, 0) : new THREE.Vector3(0, 3.6, 0);
-  const v3 = new THREE.Vector3(), n3 = new THREE.Vector3();
+  const v3 = new THREE.Vector3(), n3 = new THREE.Vector3(), n4 = new THREE.Vector3();
   const vert = (p, u, v, ao) => {
     pos.push(p.x, p.y, p.z); uv.push(u, v);
-    n3.copy(p).sub(C); n3.y *= 0.6; n3.normalize(); n3.y += kind === 'pine' ? 0.6 : 0.85; n3.normalize(); nor.push(n3.x, n3.y, n3.z);
+    n3.copy(p).sub(C); n3.y *= 0.6; n3.normalize(); n3.y += kind === 'pine' ? 0.6 : 0.7; n3.normalize(); if (lobe) { n4.copy(p).sub(lobe).normalize(); n3.lerp(n4, 0.6).normalize(); } nor.push(n3.x, n3.y, n3.z);
     col.push(ao, ao, ao);
   };
   const card = (base, dir, side, L, W, u0, u1, ao0, ao1) => {
@@ -178,22 +186,22 @@ function cardTree(kind, detail) {
     for (const a of [0, 1.57]) { const side = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); card(new THREE.Vector3(0, 5.2, 0), UP, side, 1.4, 0.7, 0.01, 0.93, 0.8, 1.1); }
     for (let i = 0; i < 3; i++) { const g = new THREE.ConeGeometry(0.85 - i * 0.25, 1.8, 6, 1, true).toNonIndexed(); g.translate(0, 2.0 + i * 1.35, 0); core(g, detail ? 0.72 : 0.5); }
   } else {
-    const n = detail ? 46 : 20;
-    for (let i = 0; i < n; i++) {
-      const u = r() * 2 - 1, a = r() * Math.PI * 2, rr = Math.sqrt(1 - u * u);
-      const d = new THREE.Vector3(Math.cos(a) * rr, u * 0.75 + 0.15, Math.sin(a) * rr).normalize();
-      const p = C.clone().add(new THREE.Vector3(d.x * 1.75, d.y * 1.25, d.z * 1.75).multiplyScalar(0.75 + r() * 0.3));
-      const s = (detail ? 1.5 : 2.1) * (0.8 + r() * 0.4);
-      // 바깥을 향하되 조금씩 비틀어 겹치게
-      const nrm = d.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.8)).normalize();
-      const side = new THREE.Vector3().crossVectors(nrm, Math.abs(nrm.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize();
-      const up = new THREE.Vector3().crossVectors(side, nrm).normalize();
-      const base = p.clone().addScaledVector(up, -s / 2);
-      const ao = 0.85 + Math.max(0, d.y) * 0.25;
-      card(base, up, side, s, s, 0.0, 0.86, ao * 0.85, ao);
+    // 수관을 크기가 다른 잎 덩어리 여섯 개로 나눠 울퉁불퉁한 실루엣과 덩어리별 명암을 만든다
+    for (const [lx, ly, lz, lr] of OAK_LOBES) {
+      const LC = new THREE.Vector3(lx, ly, lz), n = Math.round((detail ? 9 : 4.4) * lr); lobe = LC;
+      for (let i = 0; i < n; i++) {
+        const u = 1 - 2 * (i + 0.5) / n, a = i * 2.39996 + lx * 3 + r() * 0.5, rr = Math.sqrt(1 - u * u);
+        const d = new THREE.Vector3(Math.cos(a) * rr, u * 0.8 + 0.12, Math.sin(a) * rr).normalize();
+        const p = LC.clone().addScaledVector(d, lr * (0.66 + r() * 0.24)), s = (detail ? 1.42 : 1.85) * (0.8 + r() * 0.4) * (0.75 + lr * 0.25);
+        const nrm = d.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.8)).normalize();
+        const side = new THREE.Vector3().crossVectors(nrm, Math.abs(nrm.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : UP).normalize();
+        const up = new THREE.Vector3().crossVectors(side, nrm).normalize(), base = p.clone().addScaledVector(up, -s / 2);
+        const ao = 0.66 + 0.4 * clamp((p.y - 2.4) / 2.6, 0, 1) + 0.12 * d.y;
+        card(base, up, side, s, s, 0.0, 0.86, ao * 0.86, ao * 1.06);
+      }
+      const g = new THREE.IcosahedronGeometry(lr * 0.8, 0).toNonIndexed(), q = g.attributes.position;
+      for (let i = 0; i < q.count; i += 3) for (let j = 0; j < 3; j++) { v3.fromBufferAttribute(q, i + j); v3.x += lx; v3.y += ly; v3.z += lz; const t = (i * 0.61) % 1; vert(v3, 0.22 + [0, 0.34, 0.15][j] + t * 0.1, 0.3 + [0, 0.06, 0.36][j], 0.62 + 0.22 * clamp((v3.y - 2.4) / 2.6, 0, 1)); }
     }
-    const blobs = [[0, 3.6, 0, 0.95], [0.7, 3.3, 0.3, 0.6], [-0.65, 3.4, 0.4, 0.65], [0.1, 4.1, -0.4, 0.6]];
-    for (const [x, y, z, rad] of blobs) { const g = new THREE.IcosahedronGeometry(rad, 0).toNonIndexed(); g.translate(x, y, z); core(g, 0.95); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -204,9 +212,20 @@ function cardTree(kind, detail) {
   return g;
 }
 const makePine = () => cardTree('pine', true), makeOak = () => cardTree('oak', true);
+// 땅과 풀이 함께 쓰는 넓은 색 얼룩 (0 마르고 누런 곳 ~ 1 촉촉하고 짙은 곳)
+export const macro = (x, z) => clamp(0.5 + fbm(x * 0.028 + 31, z * 0.028 - 17) * 0.8 + fbm(x * 0.11 - 8, z * 0.11 + 4) * 0.5, 0, 1);
+const GMN = 512;
 export const TNEAR = { value: 55 };   // 지형을 고급(텍스처 4번) 샘플로 칠하는 거리 — 화질 프리셋이 정한다
 const lodPine = () => cardTree('pine', false), lodOak = () => cardTree('oak', false);
 // 먼 나무용 불투명 덩어리: 카드 나무의 크기를 재서 원뿔(소나무)·울퉁불퉁 구(참나무)로 감싼다. 정점색으로 아래쪽 그늘·잎 얼룩
+function shadeTree(kind) {   // 작은 조각 잎을 흩뿌린 그림자 전용 모양 (텍스처를 읽지 않아 싸고, 땅에는 얼룩빛이 생긴다)
+  let sd = 91; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; const pos = [];
+  const quad = (x, y, z, s) => { const a = new THREE.Vector3(r() - 0.5, (r() - 0.5) * 0.5, r() - 0.5).normalize().multiplyScalar(s), b = new THREE.Vector3(r() - 0.5, (r() - 0.5) * 0.7, r() - 0.5).normalize().multiplyScalar(s * 0.75);
+    pos.push(x - a.x, y - a.y, z - a.z, x + b.x, y + b.y, z + b.z, x + a.x, y + a.y, z + a.z, x - a.x, y - a.y, z - a.z, x + a.x, y + a.y, z + a.z, x - b.x, y - b.y, z - b.z); };
+  if (kind === 'oak') for (const [x, y, z, l] of OAK_LOBES) for (let i = 0; i < 11; i++) { const a = r() * 6.28, u = r() * 2 - 1, q = Math.sqrt(1 - u * u), k = l * (0.55 + r() * 0.55); quad(x + Math.cos(a) * q * k, y + u * k * 0.8, z + Math.sin(a) * q * k, 0.42 + r() * 0.3); }
+  else for (let t = 0; t < 8; t++) { const k = t / 7, y = 1.2 + k * 4.4, R = 2.1 - k * 1.65, n = Math.round(10 - k * 4); for (let i = 0; i < n; i++) { const a = i / n * 6.28 + t * 0.9, c = Math.cos(a), s = Math.sin(a), w = R * 0.24; pos.push(c * 0.1 - s * w, y, s * 0.1 + c * w, c * 0.1 + s * w, y, s * 0.1 - c * w, c * R, y - R * 0.42, s * R); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return g;
+}
 function blobTree(kind, ref) {
   if (!ref.boundingBox) ref.computeBoundingBox(); const bb = ref.boundingBox, h = bb.max.y - bb.min.y, w = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z), y0 = bb.min.y;
   const parts = [];
@@ -223,19 +242,19 @@ function blobTree(kind, ref) {
 }
 // 꼭짓점 조명: 풀·잎처럼 겹겹이 쌓이는 식물은 해·그림자·모닥불 빛을 꼭짓점에서 한 번만 계산한다.
 // (픽셀마다 계산하면 가려질 잎까지 전부 값을 치른다) 균형·성능 단계에서 켠다.
-export const VLIT = { on: false, mats: [] };
+export const VLIT = { on: false, mats: [], env: { value: 0.6 } };
 export function setVertexLit(on) { if (VLIT.on === on) return; VLIT.on = on; for (const m of VLIT.mats) m.needsUpdate = true; }
 export function vertexLit(mat) {
   const pb = mat.onBeforeCompile, pk = mat.customProgramCacheKey; VLIT.mats.push(mat);
   mat.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (VLIT.on ? '|vl' : ''); };
   mat.onBeforeCompile = (sh, rn) => {
-    if (pb) pb(sh, rn); if (!VLIT.on) return;
+    if (pb) pb(sh, rn); if (!VLIT.on) return; sh.uniforms.envI = VLIT.env;
     sh.vertexShader = sh.vertexShader.replace('#include <shadowmap_pars_vertex>', `#include <lights_pars_begin>
       #include <shadowmap_pars_vertex>
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
         uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
       #endif
-      varying vec3 vLit;`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+      varying vec3 vLit; uniform float envI;`).replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
       { vec3 nL = normalize( transformedNormal ); float shv = 1.0;
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
           if ( receiveShadow ) { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; sc.z += directionalLightShadows[ 0 ].shadowBias;
@@ -243,10 +262,10 @@ export function vertexLit(mat) {
         #endif
         vLit = ambientLightColor;
         #if NUM_HEMI_LIGHTS > 0
-          vLit += getHemisphereLightIrradiance( hemisphereLights[ 0 ], nL ) * 1.7;   // 하늘 환경광 몫까지
+          vLit += getHemisphereLightIrradiance( hemisphereLights[ 0 ], normalize( nL + viewMatrix[ 1 ].xyz * 0.7 ) ) + vec3( 0.62, 0.82, 1.06 ) * envI;   // 하늘 환경광 몫까지
         #endif
         #if NUM_DIR_LIGHTS > 0
-          vLit += directionalLights[ 0 ].color * max( dot( nL, directionalLights[ 0 ].direction ), 0.0 ) * shv;
+          vLit += directionalLights[ 0 ].color * clamp( dot( nL, directionalLights[ 0 ].direction ) * 0.72 + 0.28, 0.0, 1.0 ) * shv;   // 얇은 잎은 빛이 새어 들어 그늘쪽도 완전히 검지 않다
         #endif
         #if NUM_POINT_LIGHTS > 0
           for ( int pi = 0; pi < NUM_POINT_LIGHTS; pi ++ ) { vec3 lv = pointLights[ pi ].position - mvPosition.xyz; float ld = length( lv ); vLit += pointLights[ pi ].color * getDistanceAttenuation( ld, pointLights[ pi ].distance, pointLights[ pi ].decay ) * ( 0.35 + 0.65 * max( dot( nL, lv / ld ), 0.0 ) ); }
@@ -295,6 +314,24 @@ function windify(mat, time, amp = 0.12, camFade = false) {
 
 
 // ---- 자원 식물·돌 (고퀄리티, 인스턴스용)
+// 바위 윗면: 숲·초원은 이끼, 설산은 눈 (인스턴스 색의 초록·파랑이 표시). 아랫면은 땅그늘로 어둡게
+function rockCap(mat) {
+  mat.customProgramCacheKey = () => 'rockcap';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vRn;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n vRn = mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal;');
+    sh.fragmentShader = 'varying vec3 vRn;\n' + sh.fragmentShader.replace('#include <color_fragment>', `
+      float ru = normalize(vRn).y, rl = dot(diffuseColor.rgb, vec3(0.33));
+      #ifdef USE_COLOR
+        bool gM = vColor.g > vColor.r * 1.02, bM = vColor.b > vColor.r * 1.02 && !gM;
+        if (vColor.b > vColor.g * 1.02) { gM = false; bM = true; }
+        diffuseColor.rgb = mix(vec3(rl) * vec3(1.02, 1.0, 0.96), diffuseColor.rgb, gM || bM ? 0.3 : 0.85) * dot(vColor.rgb, vec3(0.3333)) * 1.9;
+        float cap = smoothstep(0.3, 0.75, ru + (rl - 0.2) * 1.6);
+        if (gM) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.15, 0.04) * (0.55 + rl * 2.6), cap * 0.85);
+        else if (bM) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.97), smoothstep(0.35, 0.6, ru + (rl - 0.2)));
+      #endif
+      diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(-0.7, 0.35, ru));`);
+  };
+}
 function smallWind(mat, time, amp, key) {
   const prev = mat.onBeforeCompile;
   mat.customProgramCacheKey = () => 'swind' + key;
@@ -444,7 +481,7 @@ export class World {
     this.skyU = { cover: { value: 0.5 }, rainbow: { value: 0 }, wet: { value: 0 }, cq: { value: this.q?.low ? 0 : 1 }, skyTex: { value: this.tex.sky || null }, dayAmt: { value: 0 }, hasTex: { value: this.tex.sky ? 1 : 0 }, time: this.time.u, top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, moonDir: { value: new THREE.Vector3() }, night: { value: 0 }, hdri: { value: 0.8 }, golden: { value: 0 }, aurora: { value: 0 } };
     // 하늘은 무겁다(구름 레이마칭·산맥·무지개). 그래서 작은 파노라마 텍스처에 나눠 굽고(매 프레임 1/4 띠씩), 화면에선 그걸 읽기만 한다
     const half = !!(this.q?.renderer?.extensions?.has('EXT_color_buffer_half_float') || this.q?.renderer?.extensions?.has('EXT_color_buffer_float'));
-    const BW = this.q?.low ? 768 : 1536, BH = this.q?.low ? 224 : 384;
+    const BW = this.q?.low ? 768 : 2048, BH = this.q?.low ? 224 : 448;
     this.skyRT = new THREE.WebGLRenderTarget(BW, BH, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, wrapS: THREE.RepeatWrapping });
     this.skyRT.texture.wrapS = THREE.RepeatWrapping;
     this.skyBakeMat = new THREE.ShaderMaterial({ uniforms: this.skyU, depthTest: false, depthWrite: false,
@@ -520,7 +557,7 @@ export class World {
           if(d.y>0.012){
             float t0=1.0/d.y, t1=1.7/d.y; t1=min(t1,t0+9.0);
             int ST = cq>0.5 ? 16 : 9;
-            float dt=(t1-t0)/float(ST); float tt=t0+dt*0.5;
+            float dt=(t1-t0)/float(ST); float tt=t0+dt*(0.15+0.7*hs(gl_FragCoord.xy*0.37));
             vec3 acc=vec3(0.0);
             float mu=dot(d,sunDir); float ph=0.55+1.5*pow(max(mu,0.0),6.0)+0.35*pow(max(mu,0.0),60.0);
             vec3 amb=mix(hor*0.9, top*1.1+vec3(0.06), 0.5);
@@ -597,7 +634,7 @@ export class World {
 
   // ---------- 지형
   buildTerrain() {
-    this.envI = { value: 0.6 };
+    this.envI = VLIT.env;
     const size = 420, seg = this.q.low ? 200 : this.q.high ? 300 : 240;
     const geo = new THREE.PlaneGeometry(size, size, seg, seg); geo.rotateX(-Math.PI / 2);
     const p = geo.attributes.position, N = p.count;
@@ -607,7 +644,7 @@ export class World {
       meadow: [1, 0.06, 0, 0, 0], forest: [0.9, 0.3, 0.04, 0, 0], hills: [0.72, 0.16, 0.36, 0, 0], swamp: [0.35, 0.1, 0, 0, 0.8],
       camp: [0.75, 0.45, 0, 0, 0], snow: [0.05, 0.35, 0.75, 0, 0], volcano: [0, 0.1, 0.7, 0.5, 0], beach: [0.05, 0, 0, 1, 0], canyon: [0, 0.15, 1, 0.25, 0],
     };
-    const TINT = { meadow: [0.82, 1.06, 0.62], forest: [0.86, 1.0, 0.74], hills: [0.92, 1.0, 0.85], volcano: [0.42, 0.38, 0.36], canyon: [1.12, 0.86, 0.72], beach: [1.35, 1.2, 0.95], snow: [1, 1, 1.03] };
+    const TINT = { meadow: [0.84, 0.94, 0.62], forest: [0.80, 0.88, 0.64], hills: [0.88, 0.92, 0.74], volcano: [0.42, 0.38, 0.36], canyon: [1.12, 0.86, 0.72], beach: [1.95, 1.72, 1.36], snow: [1, 1, 1.03] };
     const OFF = [[0, 0], [7, 3], [-6, 5], [4, -7], [-3, -6]];
     for (let i = 0; i < N; i++) {
       const x = p.getX(i), z = p.getZ(i), h = H(x, z);
@@ -632,15 +669,17 @@ export class World {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('w0', new THREE.BufferAttribute(w0, 4)); geo.setAttribute('w1', new THREE.BufferAttribute(w1, 2));
     geo.computeVertexNormals();
+    this.gmapD = new Uint8Array(GMN * GMN * 4).fill(128); for (let i = 0; i < GMN * GMN; i++) { this.gmapD[i * 4] = 255; this.gmapD[i * 4 + 2] = 0; }
+    this.gmap = new THREE.DataTexture(this.gmapD, GMN, GMN); this.gmap.magFilter = this.gmap.minFilter = THREE.LinearFilter; this.gmap.needsUpdate = true;
     const tmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
     const T = this.tex;
     if (T && T.terrD) {
       // 질감 섞기: 5겹을 전부 읽지 않고 가장 진한 땅 2겹 + 바위만 읽는다.
       // (윈도우 D3D 는 반복문 안의 texture() 를 분기와 무관하게 모두 실행해 픽셀당 15번을 읽고 있었다 → textureGrad 로 진짜 분기)
       const patch = (sh, lite) => {
-        sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI;
+        sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI;
         sh.vertexShader = 'attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
-        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform float tNear, envI; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
+        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; uniform float tNear, envI; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
           ` + sh.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
@@ -667,6 +706,11 @@ export class World {
             LAYER(wr, 2.0, ruv, rx, ry)
             acc /= max(ws, 1e-4); nacc /= max(ws, 1e-4); nacc = mix(nacc, FN, smoothstep(tNear * 0.7, tNear, cd));
             acc = mix(acc, vec3(0.93, 0.95, 0.98), vW1.y * smoothstep(0.15, 0.0, slope - 0.25 * vW1.y));
+            // 미리 구운 땅 지도: R 나무·바위 밑 그늘, G 색 얼룩, B 낙엽
+            vec3 gm = textureLod(tG, (vWP.xz + 210.0) / 420.0, 0.0).rgb; float grs = clamp(g.x * 1.3, 0.0, 1.0) * (1.0 - vW1.y);
+            acc *= mix(vec3(1.0), mix(vec3(1.2, 1.06, 0.84), vec3(0.74, 0.92, 0.72), gm.g), max(grs, 0.35 * (1.0 - vW1.y)));
+            acc = mix(acc, dot(acc, vec3(0.4)) * vec3(1.15, 0.78, 0.45), gm.b * 0.65 * (1.0 - vW1.y));
+            acc *= mix(0.4, 1.0, gm.r);
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
             vec3 tn = nacc.xyz * 2.0 - 1.0; float troughness = nacc.w;`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(clamp(troughness, 0.35, 1.0), 0.9, vW1.y);')
@@ -674,9 +718,9 @@ export class World {
         // 가벼운 재질엔 하늘 반사광을 상수로 더한다 (sky.jpg 윗반구 평균 밝기를 미리 계산한 값)
         if (lite) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.2095, 0.2952, 0.4303) * envI;');
       };
-      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr3';
+      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr4';
       const lmat = new THREE.MeshLambertMaterial({ vertexColors: true });
-      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite';
+      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite2';
       this.setTerrainLite = (on) => { this.terrMat = on ? lmat : tmat; for (const t of this.terrain.children) t.material = this.terrMat; if (this.abyssTerrain) for (const t of this.abyssTerrain) t.material = this.terrMat; };
     }
     // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
@@ -811,11 +855,12 @@ export class World {
 
   // ---------- 식생과 자원
   buildVegetation() {
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 1, 7); trunkGeo.translate(0, 0.5, 0);
+    const trunkGeo = new THREE.LatheGeometry([[0.46, 0], [0.33, 0.045], [0.265, 0.11], [0.22, 0.4], [0.15, 1]].map(a => new THREE.Vector2(a[0], a[1])), 9);
+    { const p = trunkGeo.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < 0.1) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + Math.sin(a * 3 + 1) * 0.16 * (1 - y * 10); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } } trunkGeo.computeVertexNormals(); }
     const pineGeo = makePine();
     const oakGeo = makeOak();
-    const rockBase = new THREE.IcosahedronGeometry(1, 3); rockBase.deleteAttribute('normal'); rockBase.deleteAttribute('uv'); const rockGeo = jitter(mergeVertices(rockBase), 0.28, 5);
-    { const p = rockGeo.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rockGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
+    const rockBase = new THREE.IcosahedronGeometry(1, 3); rockBase.deleteAttribute('normal'); rockBase.deleteAttribute('uv'); let rockGeo = jitter(mergeVertices(rockBase), 0.28, 5);
+    rockGeo = mergeVertices(cubeUV(rockGeo, 0.55)); if (0) { const p = rockGeo.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rockGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
     const smallRocks = [];
     for (let i = 0; i < 4; i++) { const g = jitter(new THREE.DodecahedronGeometry(0.32 + i * 0.05, 0), 0.25, i * 3); g.translate(Math.cos(i * 1.7) * 0.45, 0.18, Math.sin(i * 1.7) * 0.45); smallRocks.push(g); }
     const stoneGeo = makeStonePile();
@@ -831,16 +876,19 @@ export class World {
     const fiberParts = [];
     for (let i = 0; i < 7; i++) { const g = new THREE.ConeGeometry(0.05, 1.3 + (i % 3) * 0.25, 3); g.translate(0, 0.65, 0); g.rotateZ(Math.cos(i * 1.3) * 0.35); g.rotateY(i * 0.9); fiberParts.push(g.index ? g.toNonIndexed() : g); }
     const fiberGeo = makeFiber();
-    const obsGeo = jitter(new THREE.OctahedronGeometry(0.8, 0), 0.25, 11); obsGeo.scale(0.8, 1.4, 0.8); obsGeo.translate(0, 0.6, 0);
+    const obsGeo = mergeGeometries([[0, 0, 0, 2.3, 0.42], [0.45, 0.1, 0.5, 1.5, 0.32], [-0.42, 0.25, 0.6, 1.3, 0.3], [0.1, -0.45, 0.55, 1.1, 0.28], [-0.2, 0.5, 0.7, 0.9, 0.24]].map(([x, z, t, h, q], i) => {   // 비스듬히 솟은 유리질 결정 다발
+      const a = new THREE.CylinderGeometry(q * 0.72, q, h * 0.72, 5), b = new THREE.ConeGeometry(q * 0.72, h * 0.28, 5); a.translate(0, h * 0.36, 0); b.translate(0, h * 0.86, 0);
+      const g = mergeGeometries([a.toNonIndexed(), b.toNonIndexed()]); g.rotateY(i * 1.3); const d = Math.atan2(z, x); if (i) { g.rotateZ(-t * Math.cos(d)); g.rotateX(t * Math.sin(d)); } g.translate(x, -0.15, z); return g; }));
     const std = (o) => new THREE.MeshStandardMaterial(Object.assign({ roughness: 0.9 }, o));
-    const leaf = (o) => { const p = Object.assign({}, o); delete p.roughness; const m = new THREE.MeshLambertMaterial(p); m.color.multiplyScalar(1.12); return m; };
+    const leaf = (o) => { const p = Object.assign({}, o); delete p.roughness; const m = new THREE.MeshLambertMaterial(p); m.color.multiplyScalar(1.12); if (o.map && !o.keep) { m.color.r *= 1.16; m.color.b *= 0.72; } return m; };
+    const solid = (o) => { if (!this.q.lite) return std(o); const p = Object.assign({}, o); delete p.roughnessMap; delete p.roughness; const m = new THREE.MeshLambertMaterial(p); m.color.multiplyScalar(1.15); return m; };   // 균형·성능: 나무줄기·바위는 가벼운 재질
     const counts = { tree: 1150, rock: 420, stone: 120, bush: 80, herb: 50, fiber: 100, obs: 16 };
     this.im = {
-      trunk: new THREE.InstancedMesh(trunkGeo, this.tex.bark ? std({ color: 0xe0c4a4, map: this.tex.bark.d, normalMap: this.tex.bark.n, roughnessMap: this.tex.bark.r }) : std({ color: 0x6b4a2e }), counts.tree),
+      trunk: new THREE.InstancedMesh(trunkGeo, this.tex.bark ? solid({ color: 0xe0c4a4, map: this.tex.bark.d, normalMap: this.tex.bark.n, roughnessMap: this.tex.bark.r }) : std({ color: 0x6b4a2e }), counts.tree),
       pine: new THREE.InstancedMesh(pineGeo, leaf({ color: 0xffffff, map: needleTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 }), counts.tree),
       oak: new THREE.InstancedMesh(oakGeo, leaf({ color: 0xffffff, map: leafTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.8 }), counts.tree),
-      rock: new THREE.InstancedMesh(rockGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff, flatShading: true }), counts.rock),
-      stone: new THREE.InstancedMesh(stoneGeo, (this.tex.rock || this.tex.stone) ? std({ color: 0xe8e2d8, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xb8b2a6 }), counts.stone),
+      rock: new THREE.InstancedMesh(rockGeo, (this.tex.rock || this.tex.stone) ? solid({ color: 0xffffff, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xffffff, flatShading: true }), counts.rock),
+      stone: new THREE.InstancedMesh(stoneGeo, (this.tex.rock || this.tex.stone) ? solid({ color: 0xe8e2d8, map: (this.tex.rock || this.tex.stone).d, normalMap: (this.tex.rock || this.tex.stone).n, roughnessMap: (this.tex.rock || this.tex.stone).r }) : std({ color: 0xb8b2a6 }), counts.stone),
       bush: new THREE.InstancedMesh(bushGeo, leaf({ color: 0xa8b48c, map: bushTex(), alphaTest: 0.42, alphaToCoverage: !this.q.low, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78 }), counts.bush),
       berry: new THREE.InstancedMesh(berryGeo, std({ color: 0xffffff, roughness: 0.2, emissive: 0x2a0008, envMapIntensity: 1.0 }), counts.bush),
       fiber: new THREE.InstancedMesh(fiberGeo, std({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, roughness: 0.82 }), counts.fiber),
@@ -852,6 +900,7 @@ export class World {
       tm.onBeforeCompile = (sh) => camFadeFrag(sh, '0.8', '2.6');
       tm.customProgramCacheKey = () => 'trunk-fade';
     }
+    rockCap(this.im.rock.material);
     for (const k in this.im) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'herb' && k !== 'berry'; m.receiveShadow = true; this.scene.add(m); }
     this.im.oak.castShadow = this.im.pine.castShadow = true;
     if (this.q.low) this.im.fiber.castShadow = false;
@@ -901,7 +950,7 @@ export class World {
       E.set(rnd() * 3, rnd() * 6, rnd() * 3); Q.setFromEuler(E);
       M4.compose(V.set(r.x, H(r.x, r.z) + s * 0.25, r.z), Q, S.set(s * (0.9 + rnd() * 0.5), s * (0.6 + rnd() * 0.5), s * (0.9 + rnd() * 0.5)));
       this.im.rock.setMatrixAt(i, M4);
-      this.im.rock.setColorAt(i, col.setHSL(0.08 + rnd() * 0.05, 0.08 + rnd() * 0.08, 0.38 + rnd() * 0.15));
+      { const rz = zoneAt(r.x, r.z), hu = rz === 'snow' ? 0.6 : rz === 'canyon' || rz === 'beach' || rz === 'volcano' ? 0.07 : 0.33, a = rnd(), b = rnd(), c = rnd(); this.im.rock.setColorAt(i, col.setHSL(hu, 0.07 + a * 0.05, (rz === 'volcano' ? 0.4 : 0.62) + b * 0.16)); (this.rockPts ||= []).push({ x: r.x, z: r.z, s }); }
       this.grid.add({ x: r.x, z: r.z, r: s * 0.95 });
     }
     // 돌 무더기 (채집)
@@ -952,7 +1001,7 @@ export class World {
     const oreRockGeo = makeOreRock();
     const gems = []; for (let i = 0; i < 6; i++) { const g = new THREE.OctahedronGeometry(0.22 + (i % 3) * 0.06, 0); g.scale(0.7, 1.6, 0.7); const a = i * 1.05; g.rotateZ(Math.cos(a) * 0.5); g.translate(Math.cos(a) * 0.62, 0.55 + (i % 2) * 0.2, Math.sin(a) * 0.62); gems.push(g.index ? g.toNonIndexed() : g); }
     const gemGeo = makeNuggets();
-    const clayGeo = jitter(new THREE.SphereGeometry(0.8, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2), 0.2, 31); clayGeo.scale(1.3, 0.5, 1.1);
+    const clayGeo = jitter(new THREE.SphereGeometry(0.8, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2), 0.2, 31); clayGeo.scale(1.3, 0.5, 1.1); if (this.tex.rock) { const q = cubeUV(clayGeo, 0.7); clayGeo.copy(q); clayGeo.setIndex(null); } clayGeo.computeVertexNormals();
     const mushParts = []; for (let i = 0; i < 4; i++) { const st = new THREE.CylinderGeometry(0.05, 0.07, 0.3, 6); st.translate(Math.cos(i * 1.6) * 0.3, 0.15, Math.sin(i * 1.6) * 0.3); const cap = new THREE.SphereGeometry(0.17, 8, 5, 0, 6.3, 0, 1.6); cap.translate(Math.cos(i * 1.6) * 0.3, 0.3, Math.sin(i * 1.6) * 0.3); mushParts.push(st.toNonIndexed(), cap.toNonIndexed()); }
     const mushGeo = mergeGeometries(mushParts.map(g => { g.deleteAttribute('uv'); return g; }));
     const nestGeo = new THREE.TorusGeometry(0.45, 0.18, 6, 12); nestGeo.rotateX(Math.PI / 2); nestGeo.translate(0, 0.15, 0);
@@ -969,7 +1018,7 @@ export class World {
     this.im.oreRock.geometry.setAttribute('aOre', new THREE.InstancedBufferAttribute(new Float32Array(200 * 3), 3)); oreVeins(this.im.oreRock.material);
     this.im.oreGem = new THREE.InstancedMesh(gemGeo, std({ color: 0xffffff, roughness: 0.3, metalness: 0.6, flatShading: true, emissive: 0x201810, envMapIntensity: 1.4 }), 200);
     { const p = clayGeo.attributes.position, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = fbm(x * 2.4 + 7, z * 2.4), cr = Math.abs(fbm(x * 5, z * 5 + y * 4)) < 0.07 ? 0.5 : 1; p.setXYZ(i, x * (1 + n * 0.3), y * (1 + n * 0.5), z * (1 + n * 0.3)); const k = (0.62 + y * 0.6 + n * 0.25) * cr; c[i * 3] = k; c[i * 3 + 1] = k * 0.95; c[i * 3 + 2] = k * 0.92; } clayGeo.setAttribute('color', new THREE.BufferAttribute(c, 3)); clayGeo.computeVertexNormals(); }
-    this.im.clay = new THREE.InstancedMesh(clayGeo, std({ color: 0x9a6248, roughness: 0.95, vertexColors: true, flatShading: true }), 40);
+    this.im.clay = new THREE.InstancedMesh(clayGeo, std(this.tex.rock ? { color: 0xd89878, map: this.tex.rock.d, normalMap: this.tex.rock.n, roughness: 0.9, vertexColors: true } : { color: 0x9a6248, roughness: 0.95, vertexColors: true, flatShading: true }), 40);
     this.im.mush = new THREE.InstancedMesh(mushGeo, std({ color: 0xd04a30, roughness: 0.6, emissive: 0x200800 }), 60);
     this.im.nest = new THREE.InstancedMesh(nestGeo, std({ color: 0x8a6a40, roughness: 1 }), 40);
     for (const k of ['oreRock', 'oreGem', 'clay', 'mush', 'nest']) { const m = this.im[k]; m.count = 0; m.castShadow = k !== 'mush'; m.receiveShadow = true; this.scene.add(m); }
@@ -984,6 +1033,7 @@ export class World {
       }
     }
     for (const k in this.im) { this.im[k].instanceMatrix.needsUpdate = true; if (this.im[k].instanceColor) this.im[k].instanceColor.needsUpdate = true; this.im[k].computeBoundingSphere(); }
+    this.bakeGround();
     this.cullers = []; InstCuller.proxy = !!this.q.lite; let shadowGeo;
     const FAR = { trunk: 400, pine: 400, oak: 400, rock: 400, oreRock: 160, oreGem: 120, stone: 120, bush: 140, berry: 90, herb: 90, fiber: 90, obs: 160, clay: 90, mush: 70, nest: 90 };
     for (const k in this.im) {
@@ -998,11 +1048,11 @@ export class World {
       if (k === 'rock') {   // 먼 바위: 같은 모양을 성긴 구로 (320 → 80 삼각형)
         const rb = new THREE.IcosahedronGeometry(1, 1); rb.deleteAttribute('normal'); rb.deleteAttribute('uv'); const rg = jitter(mergeVertices(rb), 0.28, 5);
         const p = rg.attributes.position, uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i) * 0.6 + p.getY(i) * 0.3, p.getZ(i) * 0.6 + p.getY(i) * 0.25); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-        lod = new THREE.InstancedMesh(rg, im.material, im.count); lod.count = 0;
+        lod = new THREE.InstancedMesh(mergeVertices(cubeUV(rg, 0.55)), im.material, im.count); lod.count = 0;
         if (im.instanceColor) lod.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
         this.scene.add(lod); shadowGeo = rg;
       } else if (lod) {
-        const bg = shadowGeo = blobTree(k, im.geometry); if (this.q.lite) im.receiveShadow = false;
+        const bg = blobTree(k, im.geometry); shadowGeo = shadeTree(k); if (this.q.lite) im.receiveShadow = false;
         lod2 = new THREE.InstancedMesh(bg, farLeafMat(k), im.count); lod2.count = 0;
         if (im.instanceColor) lod2.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.count * 3), 3);
         this.scene.add(lod2);
@@ -1022,6 +1072,23 @@ export class World {
       if (h > -0.6 && h < 0.5) { M4.compose(V.set(x, h - 0.1, z), Q.setFromEuler(E.set((rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3)), S.set(1, 0.7 + rnd() * 0.8, 1)); reeds.setMatrixAt(rc++, M4); }
     }
     reeds.count = rc; this.scene.add(reeds);
+  }
+  // 땅 지도 굽기: 나무·바위·덤불 자리에 부드러운 그늘과 낙엽을 찍는다 (실행 중 비용은 텍스처 한 번)
+  bakeGround() {
+    const D = this.gmapD, k = GMN / 420, ao = new Float32Array(GMN * GMN).fill(1), li = new Float32Array(GMN * GMN);
+    const stamp = (x, z, rad, dark, lit) => {
+      const cx = (x + 210) * k - 0.5, cz = (z + 210) * k - 0.5, R = rad * k * 1.6, i0 = Math.max(0, Math.ceil(cx - R)), i1 = Math.min(GMN - 1, Math.floor(cx + R)), j0 = Math.max(0, Math.ceil(cz - R)), j1 = Math.min(GMN - 1, Math.floor(cz + R));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = Math.hypot(i - cx, j - cz) / R; if (q >= 1) continue; const f = (1 - q * q) ** 2, o = j * GMN + i; ao[o] *= 1 - dark * f; if (lit) li[o] = Math.max(li[o], lit * f); }
+    };
+    for (const t of this.trees) stamp(t.x, t.z, (t.kind === 'pine' ? 2.0 : 2.3) * t.s, t.kind === 'pine' ? 0.62 : 0.5, t.kind === 'pine' ? 0.8 : 0.6);
+    for (const q of this.rockPts || []) stamp(q.x, q.z, q.s * 1.45, 0.62, 0);
+    for (const n of this.nodes) if (n.type !== 'tree') stamp(n.x, n.z, n.type === 'berry' ? 1.3 : 0.95, n.type === 'berry' ? 0.6 : 0.4, 0);
+    for (let j = 0; j < GMN; j++) for (let i = 0; i < GMN; i++) {
+      const o = j * GMN + i, x = (i + 0.5) / k - 210, z = (j + 0.5) / k - 210;
+      D[o * 4] = ao[o] * 255; D[o * 4 + 1] = macro(x, z) * 255; D[o * 4 + 2] = li[o] * clamp(0.7 + 0.6 * fbm(x * 0.7, z * 0.7), 0, 1) * 255;
+    }
+    for (let i = 0; i < GMN; i++) for (const o of [i, (GMN - 1) * GMN + i, i * GMN, i * GMN + GMN - 1]) { D[o * 4] = 255; D[o * 4 + 1] = 128; D[o * 4 + 2] = 0; }
+    this.gmap.needsUpdate = true;
   }
   setTree(n, alive) {
     const h = n.y;
@@ -1143,12 +1210,12 @@ export class World {
 
   // ---------- 랜드마크: 곰 굴, 봉화 터
   buildLandmarks() {
-    const rockM = new THREE.MeshStandardMaterial({ color: 0x5a544c, roughness: 1, flatShading: true });
+    const rt = this.tex.stone || this.tex.rock, rockM = rt ? new THREE.MeshStandardMaterial({ color: 0xb8b0a4, roughness: 1, map: rt.d, normalMap: rt.n }) : new THREE.MeshStandardMaterial({ color: 0x5a544c, roughness: 1, flatShading: true }), box = (g) => { const q = cubeUV(g, 0.45); q.computeVertexNormals(); return q; };
     this.den = { x: 10, z: -88 };
     const dh = H(this.den.x, this.den.z);
     for (let i = 0; i < 9; i++) {
       const a = Math.PI * (0.15 + i / 8 * 0.7) + Math.PI, r = 5;
-      const m = new THREE.Mesh(jitter(new THREE.DodecahedronGeometry(1.6 + (i % 3) * 0.4, 1), 0.3, i * 7), rockM);
+      const m = new THREE.Mesh(box(jitter(new THREE.DodecahedronGeometry(1.6 + (i % 3) * 0.4, 1), 0.3, i * 7)), rockM);
       const x = this.den.x + Math.cos(a) * r, z = this.den.z + Math.sin(a) * r;
       m.position.set(x, H(x, z) + 0.8 + Math.sin(i / 8 * Math.PI) * 1.6, z); m.castShadow = true; m.receiveShadow = true; this.scene.add(m);
       this.grid.add({ x, z, r: 1.5 });
@@ -1161,7 +1228,7 @@ export class World {
     const nest = new THREE.Mesh(new THREE.TorusGeometry(3, 1, 8, 20), twig); nest.rotation.x = Math.PI / 2; nest.position.set(PEAK.x, this.peak.y + 0.5, PEAK.z); nest.castShadow = true; this.scene.add(nest);
     // 악어왕 굴 (늪 한가운데 섬)
     this.lair = { x: -62, z: 24 };
-    for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; const m = new THREE.Mesh(jitter(new THREE.DodecahedronGeometry(1.2, 1), 0.3, i * 5), rockM); const x = -62 + Math.cos(a) * 9, z = 24 + Math.sin(a) * 9; m.position.set(x, Math.max(H(x, z), -0.5) + 0.3, z); m.scale.set(1, 0.6, 1); this.scene.add(m); }
+    for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; const m = new THREE.Mesh(box(jitter(new THREE.DodecahedronGeometry(1.2, 1), 0.3, i * 5)), rockM); const x = -62 + Math.cos(a) * 9, z = 24 + Math.sin(a) * 9; m.position.set(x, Math.max(H(x, z), -0.5) + 0.3, z); m.scale.set(1, 0.6, 1); this.scene.add(m); }
     // 화산 용암
     const vy = H(VOLC.x, VOLC.z);
     this.lavaMat = new THREE.MeshStandardMaterial({ color: 0xff5a10, emissive: 0xff4a00, emissiveIntensity: 2.2, roughness: 0.6 });
@@ -1170,7 +1237,7 @@ export class World {
     this.volcLight = { x: VOLC.x, y: vy + 4, z: VOLC.z, i: 60, d: 50, pri: 2, c: 0xff5a20 };   // 화산 빛은 가까이 갔을 때만 불빛 묶음에서 빌린다
     // 해변 선착장 (카누를 만드는 곳)
     this.dock = { x: 20, z: 172 };
-    const plankM = new THREE.MeshStandardMaterial({ color: 0x8a6038, roughness: 0.9 });
+    const plankM = this.tex.wood ? new THREE.MeshStandardMaterial({ color: 0xc8a888, roughness: 0.9, map: this.tex.wood.d, normalMap: this.tex.wood.n }) : new THREE.MeshStandardMaterial({ color: 0x8a6038, roughness: 0.9 });
     for (let i = 0; i < 6; i++) { const p = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 1.4), plankM); p.position.set(20, 0.5, 172 + i * 1.5); p.castShadow = true; p.receiveShadow = true; this.scene.add(p); for (const sx of [-1.8, 1.8]) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3, 6), twig); post.position.set(20 + sx, -0.8, 172 + i * 1.5); this.scene.add(post); } }
     // 광산 협곡 입구
     this.mine = { x: 104, z: 76 };
@@ -1179,16 +1246,16 @@ export class World {
     // 봉화 터: 언덕 정상의 돌 단
     this.summit = { x: 70, z: 22 };
     const sy = H(70, 22);
-    const plat = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.8, 1.2, 10), rockM); plat.position.set(70, sy - 0.2, 22); plat.receiveShadow = true; this.scene.add(plat);
+    const plat = new THREE.Mesh(box(new THREE.CylinderGeometry(4.2, 4.8, 1.2, 14)), rockM); plat.position.set(70, sy - 0.2, 22); plat.receiveShadow = true; this.scene.add(plat);
     this.summit.y = sy + 0.4;
-    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.2 + (i % 2) * 0.8, 0.5), rockM); m.position.set(70 + Math.cos(a) * 5.4, sy + 0.8, 22 + Math.sin(a) * 5.4); m.rotation.y = a; m.castShadow = true; this.scene.add(m); this.grid.add({ x: m.position.x, z: m.position.z, r: 0.4 }); }
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; const m = new THREE.Mesh(box(jitter(new THREE.BoxGeometry(0.75, 2.6 + (i % 2) * 0.9, 0.6, 2, 5, 2), 0.12, i * 3)), rockM); m.position.set(70 + Math.cos(a) * 5.4, sy + 0.8, 22 + Math.sin(a) * 5.4); m.rotation.y = a; m.castShadow = true; this.scene.add(m); this.grid.add({ x: m.position.x, z: m.position.z, r: 0.4 }); }
   }
 
   // ---------- 풀
   // 풀밭: 카메라 주변 칸(12m)만 그때그때 만들어 촘촘하게 깐다. 멀리는 안 그리므로 섬 전체를 까는 것보다 가볍다
   buildGrass() {
     const CH = 12; let R = this.q.low ? 26 : 52;
-    const atlas = groundAtlas();
+    const atlas = groundAtlas(), uR = { value: R };
     // 풀·꽃 포기: 텍스처를 붙인 판 3장을 엇갈려 세움 (한 포기에 풀잎 수십 가닥이 담김)
     const clump = (w, h, cellW) => {
       const pos = [], uv = [], col = [], nor = [];
@@ -1205,17 +1272,18 @@ export class World {
     };
     const geo = clump(1.1, 0.62, 0.25), fgeo = clump(0.95, 0.75, 0.25);
     const wind = (sh, amt, cell) => {
-      sh.uniforms.time = this.time.u;
+      sh.uniforms.time = this.time.u; sh.uniforms.grassR = uR;
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '').replace(/nonPerturbedNormal \*= faceDirection;/g, ''))
         .replace('#include <fog_fragment>', `#ifdef USE_FOG
           { vec3 tv = normalize(vFogW - cameraPosition); float tl = pow(max(dot(tv, fogA.xyz), 0.0), 3.0); gl_FragColor.rgb += diffuseColor.rgb * fogB.rgb * tl * 1.3; }
         #endif
         #include <fog_fragment>`);
-      sh.vertexShader = 'uniform float time;\n' + (cell ? 'attribute float aCell;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      sh.vertexShader = 'uniform float time, grassR;\n' + (cell ? 'attribute float aCell;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 wp = instanceMatrix * vec4(0.0,0.0,0.0,1.0);
         float gust = sin(time*0.9 + wp.x*0.06 + wp.z*0.04) * 0.5 + 0.5;
         float sway = (sin(time*2.1 + wp.x*0.5 + wp.z*0.35) * 0.6 + sin(time*3.7 + wp.z*0.9) * 0.25) * (0.35 + gust * 0.9);
-        float k = position.y * position.y * ${amt};
+        float gd = distance(wp.xz, cameraPosition.xz); transformed *= 1.0 - smoothstep(grassR * 0.7, grassR, gd) * 0.95;   // 풀밭 끝은 낮아지며 땅에 스며든다
+        float k = transformed.y * transformed.y * ${amt};
         transformed.x += sway * k + gust * k * 0.6; transformed.z += sway * k * 0.5;`)
         + '';
       if (cell) sh.vertexShader = sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv.x += aCell * 0.25;');
@@ -1237,9 +1305,9 @@ export class World {
     const make = (cx, cz) => {
       let sd = (cx * 73856093 ^ cz * 19349663) >>> 0 || 1; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
       const g = [], gc = [], f = [], fc = [], fcell = [], c = new THREE.Color();
-      for (let i = 0; i < (self.q.low ? 130 : 220); i++) {
+      for (let i = 0; i < (self.q.low ? 140 : 250); i++) {
         const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z); if (x > 700) continue;   // 심연엔 햇빛 풀이 자라지 않는다
-        const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.15, camp: 0.6 }[zn] || 0.4;
+        const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.1, camp: 0.6, snow: 0.12, volcano: 0.07, canyon: 0.2 }[zn] || 0.4;
         if (x * x + z * z < 42) continue;   // 모닥불 둘레 마당만 비워 둔다
         if (r() > dens) continue;
         const h = H(x, z); if (h < 0.5) continue;
@@ -1248,29 +1316,31 @@ export class World {
         const sc = 0.75 + r() * 0.6 + patch * 0.45;
         M4.compose(V.set(x, h - 0.05, z), Q.setFromAxisAngle(UP, r() * 6.28), S.set(sc, sc * (0.75 + r() * 0.55), sc));
         // 들꽃 무리: 초원은 잦게, 숲 가장자리·언덕은 드물게. 같은 자리엔 같은 꽃이 모여 핀다
-        const fl = zn === 'meadow' ? 0.16 + Math.max(0, patch - 0.42) * 1.1 : (zn === 'forest' || zn === 'camp' || zn === 'hills') ? 0.05 : 0;
+        const fl = zn === 'meadow' ? 0.05 + Math.max(0, patch - 0.45) * 0.8 : (zn === 'forest' || zn === 'camp' || zn === 'hills') ? 0.03 : 0;
         if (r() < fl) {
           f.push(...M4.elements);
-          const kindN = fbm(x * 0.09 - 3, z * 0.09 + 5);
-          fcell.push(kindN < 0.42 ? 1 : kindN < 0.55 ? 3 : 2);
+          const kindN = 0.5 + fbm(x * 0.09 - 3, z * 0.09 + 5) * 0.7;
+          fcell.push(kindN < 0.36 ? 1 : kindN < 0.56 || r() < 0.4 ? 3 : 2);
           c.setHSL(0.25, 0.2, 0.85 + r() * 0.15); fc.push(c.r, c.g, c.b);
         } else {
           g.push(...M4.elements);
           const hue = (zn === 'forest' ? 0.27 : zn === 'swamp' ? 0.2 : 0.25) + (patch - 0.5) * 0.06 + r() * 0.02;
-          c.setHSL(hue, zn === 'swamp' ? 0.35 : 0.45, 0.74 + patch * 0.12 + r() * 0.08); gc.push(c.r, c.g, c.b);
+          const mc = macro(x, z); c.setHSL(hue - 0.03, zn === 'swamp' ? 0.3 : 0.34, 0.76 + r() * 0.12); gc.push(c.r * (1.16 - mc * 0.36), c.g * (1.05 - mc * 0.16), c.b * (0.95 - mc * 0.2));
+          if (zn === 'snow' || zn === 'volcano' || zn === 'canyon' || zn === 'beach') { const q = gc.length - 3, d = zn === 'snow' ? [0.78, 0.62, 1.5] : zn === 'volcano' ? [0.62, 0.36, 0.5] : zn === 'canyon' ? [1.15, 0.72, 0.7] : [1.1, 0.88, 1.1]; for (let e = 0; e < 3; e++) gc[q + e] *= d[e]; }   // 설산은 서리, 화산·협곡은 마른 풀
         }
       }
       return { g: new Float32Array(g), gc: new Float32Array(gc), f: new Float32Array(f), fc: new Float32Array(fc), fcell: new Float32Array(fcell), x: (cx + 0.5) * CH, z: (cz + 0.5) * CH, y: H((cx + 0.5) * CH, (cz + 0.5) * CH) };
     };
     const sph = new THREE.Sphere();
     this.grassField = {
-      setR(r) { R = r; im.visible = r > 0; },
+      setR(r) { R = r; uR.value = Math.max(8, r); im.visible = r > 0; },
       invalidate(x, z) { if (x === undefined) chunks.clear(); else chunks.delete(Math.floor(x / CH) + ':' + Math.floor(z / CH)); },
       update(cam) {
         if (!R || !im.visible) return;
         const p = cam.position, ccx = Math.floor(p.x / CH), ccz = Math.floor(p.z / CH), rc = Math.ceil(R / CH);
         let n = 0, fn = 0, built = 0; const budget = chunks.size < 8 ? 999 : 2;   // 새 풀 덩어리는 조금씩 (이동 중 끊김 방지)
-        for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) {
+        if (this.rc !== rc) { this.rc = rc; this.ord = []; for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) this.ord.push([i, j]); this.ord.sort((a, b) => a[0] * a[0] + a[1] * a[1] - b[0] * b[0] - b[1] * b[1]); }
+        for (const [i, j] of this.ord) {   // 가까운 칸부터 그리면 뒤쪽 풀은 가려진 채 계산을 건너뛴다
           const cx = ccx + i, cz = ccz + j, k = cx + ':' + cz;
           const mx = (cx + 0.5) * CH - p.x, mz = (cz + 0.5) * CH - p.z; if (mx * mx + mz * mz > (R + CH) * (R + CH)) continue;
           let ch = chunks.get(k);
@@ -1278,7 +1348,7 @@ export class World {
           sph.center.set(ch.x, ch.y, ch.z); sph.radius = CH;
           if (!_fr.intersectsSphere(sph)) continue;
           const dd2 = mx * mx + mz * mz, all = ch.gc.length / 3;
-          const gn = dd2 < 18 * 18 ? all : dd2 < 32 * 32 ? Math.floor(all / 2) : Math.floor(all / 4);   // 멀수록 성기게 (풀 삼각형 수 억제)
+          const gn = dd2 < 14 * 14 ? all : dd2 < 24 * 24 ? Math.floor(all * 0.5) : Math.floor(all * 0.22);   // 멀수록 성기게 (풀 삼각형 수 억제)
           if (n + gn <= cap) { im.instanceMatrix.array.set(ch.g.subarray(0, gn * 16), n * 16); im.instanceColor.array.set(ch.gc.subarray(0, gn * 3), n * 3); n += gn; }
           const fnn = ch.fcell.length;
           if (fn + fnn <= fcap) { fim.instanceMatrix.array.set(ch.f, fn * 16); fim.instanceColor.array.set(ch.fc, fn * 3); cellAttr.array.set(ch.fcell, fn); fn += fnn; }
@@ -1295,7 +1365,7 @@ export class World {
   // 하늘 굽기: 첫 프레임엔 통째로, 그 뒤로는 띠 4개를 돌아가며 (프레임당 1/4)
   bakeSky(renderer) {
     if (!this.skyRT) return;
-    const NB = this.skyBands || 12, rt = this.skyRT, H4 = Math.ceil(rt.height / NB), prev = renderer.getRenderTarget();
+    const NB = Math.round((this.skyBands || 12) * 1.5), rt = this.skyRT, H4 = Math.ceil(rt.height / NB), prev = renderer.getRenderTarget();
     if (this.skyBand < 0) { rt.scissorTest = false; this.skyBand = 0; }
     else { const b = this.skyBand; rt.scissor.set(0, b * H4, rt.width, H4); rt.scissorTest = true; this.skyBand = (b + 1) % NB; }
     renderer.setRenderTarget(rt); renderer.render(this.skyBakeScene, this.skyBakeCam); renderer.setRenderTarget(prev);
@@ -1313,6 +1383,7 @@ export class World {
   // ---------- 낮밤 갱신 (phase 0~1)
   updateSky(phase, playerPos, dt) {
     this.time.u.value += dt;
+    if (Math.abs(phase - (this.lastPh ?? phase)) > 0.01) this.skyBand = -1; this.lastPh = phase;   // 시간이 건너뛰면(잠 등) 하늘을 통째로 다시 굽는다
     // 시간대 팔레트: [시각, 하늘 위, 지평선, 햇빛, 세기, 반구 하늘, 반구 땅, 반구 세기, 밤, 물안개, HDRI, 노출]
     const K = [
       [0.000, 0x34478a, 0xf6a27a, 0xff9658, 1.0, 0x9fb0d8, 0x4a3a2e, 0.55, 0.00, 0.55, 0.00, 1.06],

@@ -12,7 +12,7 @@ const hsl = (h, s, l, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
 // 솔가지: 왼쪽(줄기 쪽)에서 오른쪽(가지 끝)으로 뻗고, 바늘잎이 양옆으로 촘촘히. 오른쪽 위 구석은 채워진 색(속 채움용)
 export function needleTex() {
   const [c, g] = cnv(512, 256); seed = 777;
-  g.fillStyle = hsl(128, 30, 14); g.fillRect(480, 0, 32, 32);
+  g.fillStyle = hsl(98, 26, 17); g.fillRect(480, 0, 32, 32);
   const twig = (x0, y0, ang, len, w, depth) => {
     const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
     g.strokeStyle = hsl(30, 30, 18); g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
@@ -22,8 +22,8 @@ export function needleTex() {
       const nl = (10 + R() * 9) * (1 - t * 0.45) * (depth ? 0.8 : 1);
       for (const s of [-1, 1]) {
         const a = ang + s * (0.75 + R() * 0.35) + (R() - 0.5) * 0.2;
-        const l = 18 + t * 22 + R() * 14;
-        g.strokeStyle = hsl(120 + R() * 25, 35 + R() * 20, l, 0.95); g.lineWidth = 1.4 + R() * 0.8;
+        const l = 17 + t * 20 + R() * 15;
+        g.strokeStyle = hsl(84 + R() * 26, 26 + R() * 18, l, 0.95); g.lineWidth = 1.4 + R() * 0.8;
         g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * nl, py + Math.sin(a) * nl); g.stroke();
       }
     }
@@ -54,7 +54,7 @@ export function bushTex() {
     const n = [45, 55, 50, 30][pass];
     for (let i = 0; i < n; i++) {
       const a = R() * Math.PI * 2, r = Math.sqrt(R()) * (104 - pass * 16);
-      leaf(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.92, a + Math.PI / 2 + (R() - 0.5) * 1.2, 11 + R() * 8, 92 + R() * 26, 38 + R() * 22, 24 + pass * 7 + R() * 9);
+      leaf(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.92, a + Math.PI / 2 + (R() - 0.5) * 1.2, 11 + R() * 8, 78 + R() * 26, 32 + R() * 20, 24 + pass * 7 + R() * 9);
     }
   }
   return finish(c);
@@ -62,7 +62,7 @@ export function bushTex() {
 
 export function leafTex() {
   const [c, g] = cnv(256, 256); seed = 4242;
-  g.fillStyle = hsl(100, 32, 16); g.fillRect(224, 0, 32, 32);
+  g.fillStyle = hsl(86, 34, 22); g.fillRect(224, 0, 32, 32);
   const leaf = (x, y, a, s, col) => {
     g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = col;
     g.beginPath(); g.moveTo(0, -s); g.quadraticCurveTo(s * 0.6, 0, 0, s); g.quadraticCurveTo(-s * 0.6, 0, 0, -s); g.fill();
@@ -70,11 +70,11 @@ export function leafTex() {
     g.restore();
   };
   for (let pass = 0; pass < 3; pass++) {
-    const n = [60, 70, 50][pass];
+    const n = [70, 90, 70][pass];
     for (let i = 0; i < n; i++) {
       const a = R() * Math.PI * 2, r = Math.sqrt(R()) * (96 - pass * 14);
       const x = 112 + Math.cos(a) * r, y = 128 + Math.sin(a) * r;
-      leaf(x, y, R() * 6.28, 8 + R() * 6, hsl(85 + R() * 30, 35 + R() * 25, 16 + pass * 9 + R() * 8));
+      leaf(x, y, R() * 6.28, 7 + R() * 5.5, hsl(70 + R() * 32, 34 + R() * 22, 20 + pass * 9 + R() * 10));
     }
   }
   return finish(c);
@@ -87,33 +87,34 @@ export function groundAtlas() {
     for (let i = 0; i < n; i++) {
       // 가운데로 몰리고 가장자리로 갈수록 낮아져 한 포기의 둥근 덤불 실루엣이 된다
       const u = (R() + R() + R()) / 3 - 0.5, x = ox + 128 + u * 210, edge = 1 - Math.pow(Math.abs(u) * 2, 2) * 0.75;
-      const h = (hMin + R() * (hMax - hMin)) * edge, bend = (R() - 0.5) * 60 + u * 70, w = 1.6 + R() * 2.4;
+      const h = (hMin + R() * (hMax - hMin)) * edge, bend = (R() - 0.5) * 60 + u * 70, w = 1.4 + R() * 2.0, dry = R() < 0.14;
       const grd = g.createLinearGradient(0, 256, 0, 256 - h);
-      grd.addColorStop(0, hsl(90, 45, lmin)); grd.addColorStop(0.6, hsl(78 + R() * 20, 55, lmin + 20 + R() * 8)); grd.addColorStop(1, hsl(62 + R() * 25, 60 + R() * 15, lmin + 34 + R() * 14));
-      g.fillStyle = grd; g.beginPath(); g.moveTo(x - w, 256); g.quadraticCurveTo(x + bend * 0.35, 256 - h * 0.55, x + bend, 256 - h); g.quadraticCurveTo(x + bend * 0.35 + w * 0.4, 256 - h * 0.55, x + w, 256); g.fill();
+      grd.addColorStop(0, hsl(80, 36, lmin)); grd.addColorStop(0.55, hsl(74 + R() * 16, 42, lmin + 14 + R() * 8)); grd.addColorStop(1, dry ? hsl(48 + R() * 8, 42, lmin + 38 + R() * 10) : hsl(66 + R() * 18, 46 + R() * 10, lmin + 26 + R() * 14));
+      const bx = ox + 128 + u * 118;   // 밑동은 좁게 모이고 위로 갈수록 벌어진다
+      g.fillStyle = grd; g.beginPath(); g.moveTo(bx - w, 256); g.quadraticCurveTo((bx + x) / 2 + bend * 0.2, 256 - h * 0.55, x + bend, 256 - h); g.quadraticCurveTo((bx + x) / 2 + bend * 0.2 + w * 0.6, 256 - h * 0.55, bx + w, 256); g.fill();
     }
   };
   // 0: 풀
-  blades(0, 75, 80, 245, 18);
+  blades(0, 105, 70, 245, 20);
   // 1: 라벤더
   blades(256, 40, 60, 150, 14);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 9; i++) {
     const x = 256 + 24 + R() * 208, top = 30 + R() * 70, bot = 256;
     g.strokeStyle = hsl(100, 30, 30); g.lineWidth = 2; g.beginPath(); g.moveTo(x, bot); g.lineTo(x + (R() - 0.5) * 16, top); g.stroke();
-    for (let k = 0; k < 14; k++) { const y = top + k * 4.2; g.fillStyle = hsl(265 + R() * 20, 55, 45 + R() * 15); g.beginPath(); g.ellipse(x + (R() - 0.5) * 5, y, 3.6, 4.6, 0, 0, 6.28); g.fill(); }
+    for (let k = 0; k < 14; k++) { const y = top + k * 4.2; g.fillStyle = hsl(258 + R() * 22, 38, 52 + R() * 16); g.beginPath(); g.ellipse(x + (R() - 0.5) * 5, y, 3.6, 4.6, 0, 0, 6.28); g.fill(); }
   }
   // 2: 양귀비 (붉은 꽃)
   blades(512, 45, 60, 160, 14);
   for (let i = 0; i < 7; i++) {
     const x = 512 + 30 + R() * 196, y = 60 + R() * 90;
     g.strokeStyle = hsl(100, 30, 30); g.lineWidth = 2; g.beginPath(); g.moveTo(x, 256); g.quadraticCurveTo(x + 10, 160, x, y); g.stroke();
-    for (let p = 0; p < 5; p++) { const a = p * 1.256 + R(); g.fillStyle = hsl(2 + R() * 10, 80, 46 + R() * 8); g.beginPath(); g.ellipse(x + Math.cos(a) * 7, y + Math.sin(a) * 5, 9, 7, a, 0, 6.28); g.fill(); }
+    for (let p = 0; p < 5; p++) { const a = p * 1.256 + R(); g.fillStyle = hsl(4 + R() * 12, 72, 48 + R() * 8); g.beginPath(); g.ellipse(x + Math.cos(a) * 7, y + Math.sin(a) * 5, 9, 7, a, 0, 6.28); g.fill(); }
     g.fillStyle = hsl(0, 30, 10); g.beginPath(); g.arc(x, y, 3.5, 0, 6.28); g.fill();
   }
   // 3: 노란·흰 들꽃
   blades(768, 45, 60, 160, 14);
   for (let i = 0; i < 12; i++) {
-    const x = 768 + 26 + R() * 204, y = 70 + R() * 110, white = R() < 0.4;
+    const x = 768 + 26 + R() * 204, y = 70 + R() * 110, white = i < 8;
     g.strokeStyle = hsl(100, 30, 30); g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, 256); g.lineTo(x + (R() - 0.5) * 10, y); g.stroke();
     for (let p = 0; p < 8; p++) { const a = p * 0.785; g.fillStyle = white ? hsl(50, 30, 92) : hsl(46 + R() * 8, 90, 55); g.beginPath(); g.ellipse(x + Math.cos(a) * 5, y + Math.sin(a) * 3.4, 4.6, 2.2, a, 0, 6.28); g.fill(); }
     g.fillStyle = hsl(40, 90, 40); g.beginPath(); g.arc(x, y, 2.6, 0, 6.28); g.fill();

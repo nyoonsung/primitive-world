@@ -105,6 +105,7 @@ export class Post {
   }
   setSamples(n) { if (this.main.samples !== n) { this.main.samples = n; this.main.dispose(); } }
   setSize() {
+    this.fresh = true;
     const s = this.r.getDrawingBufferSize(this.v), w = Math.max(4, s.x), h = Math.max(4, s.y);
     this.main.setSize(w, h);
     const qw = Math.max(4, w >> 2), qh = Math.max(4, h >> 2), ew = Math.max(4, w >> 3), eh = Math.max(4, h >> 3);
@@ -117,15 +118,19 @@ export class Post {
     if (!this.size || this.r.getDrawingBufferSize(this.v).x !== this.size[0] || this.v.y !== this.size[1]) this.setSize();
     const [w, h, qw, qh, ew, eh] = this.size;
     this.r.setRenderTarget(this.main); this.r.render(scene, camera);
+    // 균형·성능: 번짐과 햇살을 번갈아 한 프레임씩 갱신한다 (부드러운 빛이라 한 프레임 늦어도 티가 안 난다)
+    this.fr = (this.fr || 0) + 1; const half = o.lite && this.fr > 4 && !this.fresh, doB = !half || (this.fr & 1), doS = !half || !(this.fr & 1); this.fresh = false;
     // 빛 번짐
+    if (doB) {
     this.mBright.uniforms.t.value = this.main.texture; this.mBright.uniforms.px.value.set(1 / w, 1 / h); this.pass(this.mBright, this.qA);
     this.mBlur.uniforms.t.value = this.qA.texture; this.mBlur.uniforms.dir.value.set(1 / qw, 0); this.pass(this.mBlur, this.qB);
     this.mBlur.uniforms.t.value = this.qB.texture; this.mBlur.uniforms.dir.value.set(0, 1 / qh); this.pass(this.mBlur, this.qA);
     this.mBlur.uniforms.t.value = this.qA.texture; this.mBlur.uniforms.dir.value.set(2 / ew, 0); this.pass(this.mBlur, this.eB);
     this.mBlur.uniforms.t.value = this.eB.texture; this.mBlur.uniforms.dir.value.set(0, 2 / eh); this.pass(this.mBlur, this.eA);
+    }
     // 아나모픽 가로 빛줄기: 밝은 점(모닥불·해·횃불)에서 옆으로 길게 번지는 영화 렌즈 느낌
     const stk = o.streak ?? 0;
-    if (stk > 0.01) {
+    if (stk > 0.01 && doB) {
       this.mBlur.uniforms.t.value = this.qA.texture; this.mBlur.uniforms.dir.value.set(3 / ew, 0); this.pass(this.mBlur, this.kA);
       this.mBlur.uniforms.t.value = this.kA.texture; this.mBlur.uniforms.dir.value.set(7 / ew, 0); this.pass(this.mBlur, this.kB);
       this.mBlur.uniforms.t.value = this.kB.texture; this.mBlur.uniforms.dir.value.set(15 / ew, 0); this.pass(this.mBlur, this.kA);
@@ -136,7 +141,7 @@ export class Post {
     const facing = THREE.MathUtils.smoothstep(fwd.dot(o.sunWorld), -0.1, 0.5);
     let shaft = o.shaft * facing;
     const sun = new THREE.Vector2(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
-    if (shaft > 0.01) {
+    if (shaft > 0.01 && !doS) { /* 지난 프레임 것을 쓴다 */ } else if (shaft > 0.01) {
       this.mShaftSrc.uniforms.t.value = this.main.texture; this.mShaftSrc.uniforms.sun.value.copy(sun); this.mShaftSrc.uniforms.aspect.value = w / h; this.pass(this.mShaftSrc, this.sA);
       this.mRadial.uniforms.t.value = this.sA.texture; this.mRadial.uniforms.sun.value.copy(sun); this.mRadial.uniforms.len.value = 0.85; this.mRadial.uniforms.taps.value = o.lite ? 12 : 24; this.pass(this.mRadial, this.sB);
       this.mRadial.uniforms.t.value = this.sB.texture; this.mRadial.uniforms.len.value = 0.22; this.pass(this.mRadial, this.sA);

@@ -237,7 +237,7 @@ function setupWorld() {
   quality.renderer = renderer; quality.high = PR().post > 1; quality.lite = PR().lite; world = new World(scene, quality, G.tex);
   G.world = world;
   world.sun.shadow.camera.layers.enable(1);
-  { const p = PR(); setVertexLit(p.lite); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
+  { const p = PR(); setVertexLit(true); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; } TNEAR.value = p.terr; }   // 화질 프리셋의 거리값을 세상 만든 직후에도 적용
   fx = new FX(scene, $('ftl'), camera); G.fx = fx;
   builds = new Builds(G); G.builds = builds; builds.setLightCount(PR().lights);
   Ev.init(G, { toast: (...a) => toast(...a), addItem: (k, n) => addItem(k, n), renderInv: () => renderInv(), writeSave: () => writeSave(), esc, ICON, ITEMS, fx, sfx, world, builds, scene, models: G.models, Player, camera, DAY,
@@ -289,7 +289,7 @@ function autoTier() {
 // 프리셋별 값: 렌더 배율 상한(CSS 픽셀 대비), 화면 효과 수준, 그림자 해상도·갱신 간격, 풀 반경, 나무 단순화 거리
 const PRESETS = {
   high: { pr: 1.5, post: 2, shadow: 2048, shEvery: 1, grass: 52, treeLod: 45, treeFar: 130, terr: 55, lights: 4, aa: 2, lite: false, bands: 8 },
-  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 24, treeFar: 72, terr: 32, lights: 3, aa: 0, lite: true, bands: 16 },
+  balanced: { pr: 1.0, post: 1, shadow: 1536, shEvery: 2, grass: 38, treeLod: 20, treeFar: 66, terr: 24, lights: 3, aa: 0, lite: true, bands: 16 },
   perf: { pr: 0.85, post: 0, shadow: 1024, shEvery: 3, grass: 24, treeLod: 17, treeFar: 50, terr: 16, lights: 2, aa: 0, lite: true, bands: 24 },
 };
 const TORCH_L = { x: 0, y: 0, z: 0, i: 0, d: 18, pri: 3, c: 0xff9a40 };
@@ -307,7 +307,7 @@ function applySettings() {
   if (world) {
     const ss = world.sun.shadow; if (ss.mapSize.x !== p.shadow) { ss.mapSize.set(p.shadow, p.shadow); if (ss.map) { ss.map.dispose(); ss.map = null; } }
     for (const c of world.cullers || []) if (c.lod) { c.lodDist = p.treeLod; c.lod2Dist = p.treeFar; }
-    TNEAR.value = p.terr; setVertexLit(p.lite); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; world.skyBand = -1;
+    TNEAR.value = p.terr; setVertexLit(true); world.setTerrainLite?.(p.lite); world.skyBands = p.bands; world.skyBand = -1;
     if (post) post.setSamples(p.aa);
   }
   const sh = SET.shadows && quality.shadows;
