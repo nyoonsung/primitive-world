@@ -28,6 +28,14 @@ Aat('brazier',()=>{for(let i=0;i<3;i++){const b=A._O.braz[i];tp(b.x+1.8,b.z);st(
 let T=0,hits=0,dmg=0;const hp0=[];Aat('golem',()=>{st(200);const e=A._O.golem;G.player.setWeapon('moon_sword');while(!e.dead&&T<60*300){let tg=e;if(e.shielded&&A._O.pillars.length)tg=A._O.pillars[0];const dx=tg.pos.x-P.x,dz=tg.pos.z-P.z,d=Math.hypot(dx,dz);if(d>tg.r+1.6){P.x+=dx/d*0.09;P.z+=dz/d*0.09}G.dbg.setCam(Math.atan2(dx,dz),0);G.player.yaw=Math.atan2(dx,dz);D.mouse.l=true;const h=G.hp;G.st=100;G.hunger=90;G.invuln=Math.min(G.invuln,0.3);G.hitStop=0;D.step(1/60);if(G.hp<h-1){hits++;dmg+=h-G.hp}G.hp=G.maxHp;T++}D.mouse.l=false;log.push('fight '+(T/60).toFixed(0)+'s hits '+hits+' dmg '+dmg.toFixed(0)+' dead '+e.dead);st(300)});
 Aat('charm',()=>{log.push('heart '+G.inv.abyss_heart);tp(1000,86);G.inv.abyss_heart=Math.max(1,G.inv.abyss_heart);D.refresh();const l=D.refresh();log.push(l&&l.label);D.interact()});await w(1500);
 Aat('charm2',()=>{home();G.inv.moon_ingot=9;const h=G.maxHp;craft('heart_charm');st(5);log.push('maxHp '+h+'>'+G.maxHp)});st(60);
+tp(104,80);st(3);D.refresh();D.interact();await w(1500);st(3);
+Aat('spring',()=>{const m=A._O.springs[0];tp(m.x+6,m.z);st(5);P.x=m.x;P.z=m.z;let top=0;const hp=G.hp;for(let i=0;i<140;i++){D.step(1/60);P.x+=(m.x+(i>3?0:0)-P.x)*.2;P.z+=(m.z-P.z)*.2;top=Math.max(top,P.y-m.y);if(i>90)P.x+=3}log.push('top '+top.toFixed(1)+' hp '+hp.toFixed(0)+'>'+G.hp.toFixed(0)+' wisps '+A.st().wisps.filter(Boolean).length)});
+Aat('wisps',()=>{A._O.wisps.forEach((q,i)=>{if(i<8){const m=A._O.springs[i];tp(m.x,m.z);for(let k=0;k<70;k++){G.invuln=9;D.step(1/60)}tp(m.x+5,m.z);st(5)}else{tp(q.x,q.z);st(5)}});log.push('wisps '+JSON.stringify(A.st().wisps)+' wings '+G.flags.wings)});
+Aat('djump',()=>{tp(1000,60);st(30);const y0=P.y;D.pressed.add('Space');let t=0;for(let i=0;i<60;i++){if(i==18)D.pressed.add('Space');D.step(1/60);t=Math.max(t,P.y-y0)}log.push('jump top '+t.toFixed(2)+' (한 번이면 1.2)')});
+Aat('reso',()=>{A._O.resT=0;st(3);const b=G.inv.glowcap||0;gather('glowcap','glowcap',12,'iron_pick');log.push('res '+A._O.res.toFixed(0)+' n '+A.st().resN)});
+Aat('chests',()=>{for(const c of A._O.chests){tp(c.x+1.6,c.z);st(3);log.push(D.refresh()?.label);D.interact();st(2)}});
+Aat('lord',()=>{tp(962,-24);st(20);const e=A._O.lord;log.push('lord '+(e&&e.name)+' hp '+(e&&e.hp));if(e){for(let i=0;i<400&&!e.dead;i++){G.invuln=9;e.damage(80,P);D.step(1/60)}log.push('dead '+e.dead)}});st(60);Aat('rest',()=>{A.st().resN=6;st(120)});st(60);log.push('final stage '+A.st().stage+' maxHp '+G.maxHp);
+tp(1000,88);st(3);D.refresh();D.interact();await w(1500);st(3);
 // 심연에서 쓰러지면 섬으로
 tp(104,80);st(3);D.refresh();D.interact();await w(1500);st(3);G.invuln=0;G.hp=0.1;G.hurtPlayer(50,null,0);for(let i=0;i<260;i++)D.step(1/60);log.push('after death under '+G.under+' x'+P.x.toFixed(0)+' hp '+G.hp.toFixed(0));
 return JSON.stringify(log)})()"""

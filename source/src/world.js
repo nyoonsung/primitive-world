@@ -243,6 +243,11 @@ function blobTree(kind, ref) {
 // 꼭짓점 조명: 풀·잎처럼 겹겹이 쌓이는 식물은 해·그림자·모닥불 빛을 꼭짓점에서 한 번만 계산한다.
 // (픽셀마다 계산하면 가려질 잎까지 전부 값을 치른다) 균형·성능 단계에서 켠다.
 export const VLIT = { on: false, mats: [], env: { value: 0.6 }, time: { value: 0 }, cloud: { value: 0 } };
+export const ABY = { k: { value: 0 }, p: { value: new THREE.Vector3() }, w: { value: new THREE.Vector4(0, 0, 9, 0) }, pulse: { value: 1 } };
+const ABGLSL = `uniform float abK, abPulse; uniform vec3 abP; uniform vec4 abW;
+  float abTouch(vec3 w){ float d=distance(w,abP), r=distance(w.xz,abW.xy)-abW.z*7.5; return exp(-d*d*0.22)*0.55+exp(-r*r*2.2)*abW.w; }
+`, ABHUE = `vec3 abHue(vec2 p){ vec3 a=vec3(0.05,0.95,0.62), b=vec3(0.36,0.30,1.0), c=vec3(0.04,0.62,1.0), d=vec3(0.75,0.28,1.0); float x=smoothstep(985.0,1025.0,p.x+sin(p.y*0.07)*8.0), z=smoothstep(-8.0,-40.0,p.y+sin(p.x*0.06)*7.0); return mix(mix(a,b,x),mix(c,d,x),z); }
+`;
 // 흘러가는 구름 그림자: 텍스처 없이 사인 몇 번 — 꼭짓점에서만 계산하므로 거의 공짜다
 const CLOUDSH = `float cloudSh(vec2 p, float t){ return smoothstep(0.02, 0.5, sin(p.x*0.029+t*0.13+1.6*sin(p.y*0.023-t*0.05)) * sin(p.y*0.033-t*0.08+1.4*sin(p.x*0.019+t*0.04))); }
 `;
@@ -696,9 +701,9 @@ export class World {
       // 질감 섞기: 5겹을 전부 읽지 않고 가장 진한 땅 2겹 + 바위만 읽는다.
       // (윈도우 D3D 는 반복문 안의 texture() 를 분기와 무관하게 모두 실행해 픽셀당 15번을 읽고 있었다 → textureGrad 로 진짜 분기)
       const patch = (sh, lite) => {
-        sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud; sh.uniforms.sunK = this.skyU.dayAmt;
-        sh.vertexShader = CLOUDSH + 'uniform float vlT; varying float vCl; attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vCl = cloudSh(vWP.xz, vlT); vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
-        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; uniform float tNear, envI, vlT, vlC, sunK; varying float vCl; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
+        sh.uniforms.tG = { value: this.gmap }; sh.uniforms.tD = { value: T.terrD }; sh.uniforms.tN = { value: T.terrN }; sh.uniforms.tNear = TNEAR; sh.uniforms.envI = this.envI; sh.uniforms.vlT = VLIT.time; sh.uniforms.vlC = VLIT.cloud; sh.uniforms.sunK = this.skyU.dayAmt; sh.uniforms.abK = ABY.k; sh.uniforms.abP = ABY.p; sh.uniforms.abW = ABY.w; sh.uniforms.abPulse = ABY.pulse;
+        sh.vertexShader = CLOUDSH + ABHUE + 'uniform float vlT; varying float vCl; varying vec3 vHu; attribute vec4 w0; attribute vec2 w1; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWP = (modelMatrix * vec4(transformed,1.0)).xyz; vCl = cloudSh(vWP.xz, vlT); vHu = vWP.x > 600.0 ? abHue(vWP.xz) : vec3(0.0); vWN = normalize(mat3(modelMatrix) * objectNormal); vW0 = w0; vW1 = w1;');
+        sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray tD; uniform sampler2DArray tN; uniform sampler2D tG; ${ABGLSL} uniform float tNear, envI, vlT, vlC, sunK; varying vec3 vHu; varying float vCl; varying vec4 vW0; varying vec2 vW1; varying vec3 vWP; varying vec3 vWN;
           ` + sh.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
@@ -736,6 +741,14 @@ export class World {
                 float k = 1.0 - min(abs(a + b) * 0.6, 1.0); k *= k; acc *= 1.0 + k * k * 2.6 * sunK * smoothstep(0.0, -0.25, vWP.y) * smoothstep(-5.0, -1.0, vWP.y); }
             }
             diffuseColor.rgb = acc * vColor.rgb * 1.08;
+            if (vWP.x > 600.0 && cd < 40.0 && slope < 0.5) {   // 심연: 땅속에 뻗은 빛의 균사 (가까운 평지에서만 계산). 발이 닿으면 깨어나 파문처럼 번진다
+              vec2 q = vWP.xz * 0.17; q += 0.6 * sin(q.yx * vec2(1.9, 2.2) + vec2(1.0, 0.0));
+              vec2 nn2 = abs(sin(vec2(q.x * 2.1 + q.y * 0.5, q.y * 2.4 - q.x * 0.9) + 1.1 * sin(q.yx * 1.5))), lv = smoothstep(vec2(0.075), vec2(0.0), nn2);
+              float ln = lv.x + lv.y * 0.8; if (cd < 13.0) ln += smoothstep(0.09, 0.0, abs(sin(q.x * 6.3 + q.y * 5.2 + sin(q.y * 4.0) * 1.3))) * 0.35 * smoothstep(13.0, 6.0, cd);
+              float tch = abTouch(vWP);
+              if (ln + tch > 0.01) { float fl = 0.5 + 0.5 * sin((q.x + q.y) * 2.2 - vlT * 1.1); fl *= fl; fl = 0.22 + 0.95 * fl * fl;
+                totalEmissiveRadiance += vHu * (ln * (fl * 0.42 * abPulse + tch * 1.5) + tch * 0.10 * dot(acc, vec3(1.2))) * smoothstep(0.5, 0.25, slope) * smoothstep(40.0, 22.0, cd); }
+            }
             vec3 tn = nacc.xyz * 2.0 - 1.0; float troughness = nacc.w;`)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(clamp(troughness, 0.35, 1.0), 0.9, vW1.y);')
           .replace('#include <normal_fragment_maps>', `{ vec3 wn = normalize(vec3(1.0,0.0,0.0) * tn.x * 0.9 + vec3(0.0,0.0,1.0) * tn.y * 0.9 + vWN * tn.z); normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz); }`);
@@ -743,9 +756,9 @@ export class World {
         // 가벼운 재질엔 하늘 반사광을 상수로 더한다 (sky.jpg 윗반구 평균 밝기를 미리 계산한 값)
         if (lite) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.2095, 0.2952, 0.4303) * envI;');
       };
-      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr5';
+      tmat.onBeforeCompile = (sh) => patch(sh, false); tmat.customProgramCacheKey = () => 'terrain-pbr7';
       const lmat = new THREE.MeshLambertMaterial({ vertexColors: true });
-      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite3';
+      lmat.onBeforeCompile = (sh) => patch(sh, true); lmat.customProgramCacheKey = () => 'terrain-lite5';
       this.setTerrainLite = (on) => { this.terrMat = on ? lmat : tmat; for (const t of this.terrain.children) t.material = this.terrMat; if (this.abyssTerrain) for (const t of this.abyssTerrain) t.material = this.terrMat; };
     }
     // 지형을 10x10 조각으로 나눈다: 정점은 함께 쓰고 삼각형 목록만 조각별로 — 화면 밖·안개 너머 조각은 아예 안 그린다 (18만 삼각형 → 보통 1/3 이하)
@@ -1301,14 +1314,16 @@ export class World {
     };
     const geo = clump(1.1, 0.62, 0.25), fgeo = clump(0.95, 0.75, 0.25);
     const wind = (sh, amt, cell) => {
-      sh.uniforms.time = this.time.u; sh.uniforms.grassR = uR;
+      sh.uniforms.time = this.time.u; sh.uniforms.grassR = uR; sh.uniforms.abK = ABY.k; sh.uniforms.abP = ABY.p; sh.uniforms.abW = ABY.w; sh.uniforms.abPulse = ABY.pulse;
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '').replace(/nonPerturbedNormal \*= faceDirection;/g, ''))
         .replace('#include <fog_fragment>', `#ifdef USE_FOG
           { vec3 tv = normalize(vFogW - cameraPosition); float tl = pow(max(dot(tv, fogA.xyz), 0.0), 3.0); gl_FragColor.rgb += diffuseColor.rgb * fogB.rgb * tl * 0.5; }
         #endif
         #include <fog_fragment>`);
-      sh.vertexShader = 'uniform float time, grassR;\n' + (cell ? 'attribute float aCell;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec4 wp = instanceMatrix * vec4(0.0,0.0,0.0,1.0);
+      if (!cell) sh.fragmentShader = ABGLSL + 'varying float vTp; uniform float time;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (abK > 0.5) { float tp = vTp * vTp, tw = 0.6 + 0.4 * sin(time * 0.8 + vFogW.x * 0.35 + vFogW.z * 0.28); totalEmissiveRadiance += diffuseColor.rgb * tp * (0.75 * tw * abPulse + abTouch(vFogW) * 2.6); }`);
+      sh.vertexShader = 'uniform float time, grassR; varying float vTp;\n' + (cell ? 'attribute float aCell;\n' : '') + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        vTp = clamp(position.y * 1.6, 0.0, 1.0); vec4 wp = instanceMatrix * vec4(0.0,0.0,0.0,1.0);
         float gust = smoothstep(-0.4, 1.0, sin(wp.x*0.16 + wp.z*0.10 - time*1.25 + sin(wp.z*0.07 + time*0.2)*2.2));
         float sway = (sin(time*2.1 + wp.x*0.5 + wp.z*0.35) * 0.6 + sin(time*3.7 + wp.z*0.9) * 0.25) * (0.35 + gust * 0.9);
         float gd = distance(wp.xz, cameraPosition.xz); transformed *= 1.0 - smoothstep(grassR * 0.7, grassR, gd) * 0.95;   // 풀밭 끝은 낮아지며 땅에 스며든다
@@ -1338,25 +1353,26 @@ export class World {
       let sd = (cx * 73856093 ^ cz * 19349663) >>> 0 || 1; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
       const g = [], gc = [], f = [], fc = [], fcell = [], c = new THREE.Color();
       for (let i = 0; i < (self.q.low ? 140 : 250); i++) {
-        const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z); if (x > 700) continue;   // 심연엔 햇빛 풀이 자라지 않는다
-        const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.1, camp: 0.6, snow: 0.12, volcano: 0.07, canyon: 0.2 }[zn] || 0.4;
+        const x = (cx + r()) * CH, z = (cz + r()) * CH, zn = zoneAt(x, z), ab = x > 700; if (ab && Math.hypot(x - 1042, z + 58) < 19) continue;
+        const dens = { meadow: 1, forest: 0.9, swamp: 0.85, hills: 0.75, beach: 0.1, camp: 0.6, snow: 0.12, volcano: 0.07, canyon: 0.2, glowwood: 0.72, starlake: 0.62, abyss_gate: 0.5, crystal: 0.28, temple: 0.25 }[zn] || 0.4;
         if (x * x + z * z < 42) continue;   // 모닥불 둘레 마당만 비워 둔다
         if (r() > dens) continue;
-        const h = H(x, z); if (h < 0.5) continue;
+        const h = H(x, z); if (h < 0.5 || (ab && h > 11)) continue;
         if (self.grassBlock && self.grassBlock(x, z, h)) continue;
         const patch = fbm(x * 0.05 + 11, z * 0.05 - 7);
         const sc = 0.75 + r() * 0.6 + patch * 0.45;
         M4.compose(V.set(x, h - 0.05, z), Q.setFromAxisAngle(UP, r() * 6.28), S.set(sc, sc * (0.75 + r() * 0.55), sc));
         // 들꽃 무리: 초원은 잦게, 숲 가장자리·언덕은 드물게. 같은 자리엔 같은 꽃이 모여 핀다
-        const fl = zn === 'meadow' ? 0.05 + Math.max(0, patch - 0.45) * 0.8 : (zn === 'forest' || zn === 'camp' || zn === 'hills') ? 0.03 : 0;
+        const fl = zn === 'meadow' ? 0.05 + Math.max(0, patch - 0.45) * 0.8 : (zn === 'forest' || zn === 'camp' || zn === 'hills') ? 0.03 : ab ? 0.045 : 0;
         if (r() < fl) {
           f.push(...M4.elements);
           const kindN = 0.5 + fbm(x * 0.09 - 3, z * 0.09 + 5) * 0.7;
-          fcell.push(kindN < 0.36 ? 1 : kindN < 0.56 || r() < 0.4 ? 3 : 2);
-          c.setHSL(0.25, 0.2, 0.85 + r() * 0.15); fc.push(c.r, c.g, c.b);
+          fcell.push(ab ? (r() < 0.75 ? 1 : 3) : kindN < 0.36 ? 1 : kindN < 0.56 || r() < 0.4 ? 3 : 2);
+          if (ab) c.setHSL(0.5 + r() * 0.35, 0.6, 0.75); else c.setHSL(0.25, 0.2, 0.85 + r() * 0.15); fc.push(c.r, c.g, c.b);
         } else {
           g.push(...M4.elements);
           const hue = (zn === 'forest' ? 0.27 : zn === 'swamp' ? 0.2 : 0.25) + (patch - 0.5) * 0.06 + r() * 0.02;
+          if (ab) { const t = fbm(x * 0.05 + 3, z * 0.05), v = zn === 'crystal' ? 0.72 : zn === 'temple' ? 0.76 : zn === 'starlake' ? 0.55 : 0.46; c.setHSL(v + t * 0.09 + (r() - 0.5) * 0.04, 0.85, 0.5 + r() * 0.12); gc.push(c.r * 1.7 + 0.05, c.g * 1.15, c.b * 2.6); continue; }
           const mc = macro(x, z); c.setHSL(hue - 0.03, zn === 'swamp' ? 0.3 : 0.34, 0.76 + r() * 0.12); gc.push(c.r * (1.16 - mc * 0.36), c.g * (1.05 - mc * 0.16), c.b * (0.95 - mc * 0.2));
           if (zn === 'snow' || zn === 'volcano' || zn === 'canyon' || zn === 'beach') { const q = gc.length - 3, d = zn === 'snow' ? [0.78, 0.62, 1.5] : zn === 'volcano' ? [0.62, 0.36, 0.5] : zn === 'canyon' ? [1.15, 0.72, 0.7] : [1.1, 0.88, 1.1]; for (let e = 0; e < 3; e++) gc[q + e] *= d[e]; }   // 설산은 서리, 화산·협곡은 마른 풀
         }

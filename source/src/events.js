@@ -233,6 +233,7 @@ export const Ev = {
   hudLine() { return `${SEASONS[seasonIdx()]} · ${WEATHER[S.weather] || '맑음'}${S.festival ? ' · 정령 축제' : ''}`; },
   warmAdj(out) { if (!out) return 0; const s = seasonIdx(); return (S.weather === 'rain' ? -0.35 : S.weather === 'snow' ? -0.7 : 0) + (s === 3 ? -0.35 * (G.night > 0.5 ? 1.5 : 1) : s === 1 ? 0.3 : 0); },
   onGather(n, y) {
+    if (n.gen === 'abyss' && G.Abyss?.res()) { for (const k in y) y[k] *= 2; G.Abyss.onGather(n); }
     if (seasonIdx() === 2 && /berry|herb|mushroom/.test(n.type)) for (const k in y) y[k] += 1;
     if (S.weather === 'rain' && n.type === 'mushroom') for (const k in y) y[k] += 1;
   },

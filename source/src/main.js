@@ -64,9 +64,20 @@ const G = window.__G = {
   inv: {}, tools: {}, offs: {}, armors: {}, kits: {}, flags: {}, hotbar: [], armor: null, DAY, mode: { alphaHp: 1.5, enemyDmg: 1 }, phase: 0.03, slot: 1, quest: 0, stats: null, beacon: null, finale: false, won: false,
 };
 
+// ---------- 끊겨도 포기하지 않는 내려받기: 12초 동안 한 바이트도 안 오면 끊고 세 번까지 다시 받는다
+async function grab(url, onProg) {
+  let last; for (let t = 0; t < 3; t++) {
+    const ac = new AbortController(); let tm; const kick = () => { clearTimeout(tm); tm = setTimeout(() => ac.abort(), 12000 + t * 8000); };
+    try {
+      kick(); const res = await fetch(url, { signal: ac.signal, cache: t ? 'reload' : 'default' }); if (!res.ok) throw new Error(url + ' ' + res.status);
+      const chunks = []; let got = 0; if (res.body?.getReader) { const rd = res.body.getReader(); for (; ;) { kick(); const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProg?.(got); } } else { const b = new Uint8Array(await res.arrayBuffer()); chunks.push(b); got = b.length; }
+      clearTimeout(tm); const raw = new Uint8Array(got); let o = 0; for (const c of chunks) { raw.set(c, o); o += c.length; } return raw;
+    } catch (e) { clearTimeout(tm); last = e; await new Promise(k => setTimeout(k, 400 * (t + 1))); }
+  } throw last;
+}
 // ---------- 모델 로딩 (바이트 단위 진행률)
 async function loadModels() {
-  try { const r = await fetch('anims.json'); if (r.ok) setAnims(await r.json()); } catch (e) { console.warn('anims', e); }
+  try { setAnims(JSON.parse(new TextDecoder().decode(await grab('anims.json')))); } catch (e) { console.warn('anims', e); }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   let done = 0, bytes = 0;
   const fill = $('lfill'), msg = $('lmsg');
@@ -74,11 +85,7 @@ async function loadModels() {
   const upd = () => { const got = Object.values(prog).reduce((a, b) => a + b, 0); bytes = got; fill.style.width = Math.min(98, done / MODEL_NAMES.length * 70 + Math.min(28, got / 1.2e7 * 28)) + '%'; msg.textContent = `모델 ${done}/${MODEL_NAMES.length} · ${(got / 1048576).toFixed(1)} MB`; };
   await Promise.all(MODEL_NAMES.map(async (n) => {
     try {
-      const res = await fetch(`models/${n}.txt`);
-      if (!res.ok) throw new Error(res.status);
-      const reader = res.body.getReader(); const chunks = []; let got = 0;
-      for (; ;) { const { done: d, value } = await reader.read(); if (d) break; chunks.push(value); got += value.length; prog[n] = got; upd(); }
-      const raw = new Uint8Array(got); let o = 0; for (const c of chunks) { raw.set(c, o); o += c.length; }
+      const raw = await grab(`models/${n}.txt`, got => { prog[n] = got; upd(); });
       const bin = atob(new TextDecoder().decode(raw).trim()); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
       const gltf = await new Promise((ok, no) => loader.parse(buf.buffer, '', ok, no));
       G.models[n] = gltf.scene; gltf.scene.userData.clips = gltf.animations || [];
@@ -92,11 +99,11 @@ async function loadModels() {
 // ---------- 텍스처 (Poly Haven PBR + 하늘)
 const TERRAIN_LAYERS = ['forrest_ground_01', 'forest_ground_06', 'rock_face_03', 'sand_02', 'brown_mud_03'];
 async function loadImageData(url, S) {
-  const res = await fetch(url); if (!res.ok) throw new Error(url);
-  const bmp = await createImageBitmap(await res.blob());
+  const bmp = await createImageBitmap(new Blob([await grab(url)], { type: 'image/webp' }));
   const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(bmp, 0, 0, S, S); return x.getImageData(0, 0, S, S).data;
 }
+const slow = (p, ms = 45000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), ms))]);
 async function loadTextures() {
   const T = {}, S = quality.low ? 512 : 1024;
   const msg = $('lmsg');
@@ -111,9 +118,9 @@ async function loadTextures() {
     const mk = (data, srgb) => { const t = new THREE.DataArrayTexture(data, S, S, 5); t.format = THREE.RGBAFormat; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
     T.terrD = mk(d, true); T.terrN = mk(n, false);
     const L = new THREE.TextureLoader();
-    const set = async (k, rep) => { const [dd, nn, rr] = await Promise.all(['d', 'n', 'r'].map(s => L.loadAsync(`tex/${k}_${s}.webp`))); dd.colorSpace = THREE.SRGBColorSpace; for (const t of [dd, nn, rr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (rep) t.repeat.set(...rep); } return { d: dd, n: nn, r: rr }; };
+    const set = async (k, rep) => { const [dd, nn, rr] = await Promise.all(['d', 'n', 'r'].map(s => slow(L.loadAsync(`tex/${k}_${s}.webp`)))); dd.colorSpace = THREE.SRGBColorSpace; for (const t of [dd, nn, rr]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (rep) t.repeat.set(...rep); } return { d: dd, n: nn, r: rr }; };
     [T.bark, T.wood, T.stone, T.rock] = await Promise.all([set('bark_brown_01', [1, 3]), set('wood_planks'), set('stone_wall'), set('rock_face_03')]);
-    T.sky = await L.loadAsync('tex/sky.jpg'); T.sky.colorSpace = THREE.SRGBColorSpace; T.sky.mapping = THREE.EquirectangularReflectionMapping;
+    T.sky = await slow(L.loadAsync('tex/sky.jpg')); T.sky.colorSpace = THREE.SRGBColorSpace; T.sky.mapping = THREE.EquirectangularReflectionMapping;
   } catch (e) { console.warn('텍스처 로드 실패 — 절차적 질감 사용', e); }
   G.tex = T;
 }
@@ -371,7 +378,8 @@ function renderFrame() {
   fpHead();
   if (world) { if (!G.under) world.bakeSky(renderer); world.cull(camera); cullActors(); }
   // 그림자 지도는 매 프레임 다시 그리지 않는다 (PC 2프레임, 터치 3프레임마다) — 그림자 패스가 나무 수만 그루를 한 번 더 그리기 때문
-  if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % PR().shEvery === 0; }
+  if (renderer.shadowMap.enabled) { G._shF = (G._shF || 0) + 1; renderer.shadowMap.needsUpdate = G._shF % (PR().shEvery * (G.under ? 2 : 1)) === 0; }   // 심연의 빛은 움직이지 않으므로 그림자를 절반만 갱신
+  TNEAR.value = PR().terr * (G.under ? 0.42 : 1);
   if (G.ambient && G.player) {
     const now = performance.now(), adt = Math.min(0.1, (now - (G._ambT || now)) / 1000); G._ambT = now;
     if ((!quality.low || quality.mid) && !G.under) G.ambient.update(adt, camera, renderer, { night: G.night || 0, golden: world.skyU.golden.value, zone: zoneAt(G.player.pos.x, G.player.pos.z) });
@@ -416,15 +424,25 @@ function resetRun() {
   if (G.canoeObj) { scene.remove(G.canoeObj); G.canoeObj = null; }
   G.beacon = null; G.canoe = false; G.finale = false; G.won = false; G.sailed = false; G.boss = null; G.alpha = null;
 }
+function ensurePost() {
+  const on = world && (SET.post === 'on' || (SET.post === 'auto' && PR().post > 0 && (!quality.low || quality.mid) && !quality.noPost));
+  if (on && !post) { try { post = new Post(renderer, quality.low, PR().aa); } catch (e) { quality.noPost = true; } } return on && post;
+}
+function precompile(obj, target) {
+  const use = ensurePost(), prev = renderer.getRenderTarget(); let p = Promise.resolve();
+  try { renderer.toneMapping = use ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping; if (use) { if (!post.size) post.setSize(); renderer.setRenderTarget(post.main); } p = renderer.compileAsync(obj, camera, target); } catch (e) { console.warn(e); }
+  renderer.setRenderTarget(prev); return p;
+}
 function startGame(charId, save) {
   goFull(); G.vm = vm; setTimeout(() => { setFP(fpMode, true); applySettings(); }, 0);
-  setTimeout(() => { try { renderer.compileAsync?.(scene, camera)?.catch?.(() => { }); } catch (e) { } }, 300);
+  setTimeout(selfCheck, 5000);
+  setTimeout(() => { try { precompile(scene).catch(() => { }); } catch (e) { } }, 300);
   // 동물·무기 모델과 1인칭 손 셰이더도 미리 컴파일: 처음 마주칠 때 화면이 멈칫하는 걸 막는다
   setTimeout(() => { try {
     const grp = new THREE.Group(); for (const k in G.models) { const o = G.models[k]; if (o && !o.parent) grp.add(o); }
     const vg = vm.g, vv = []; vg.traverse(o => { vv.push([o, o.visible]); o.visible = true; }); grp.add(vg);
     const back = () => { for (const c of [...grp.children]) grp.remove(c); camera.add(vg); for (const [o, v] of vv) o.visible = v; };
-    renderer.compileAsync(grp, camera, scene).then(back, back);
+    precompile(grp, scene).then(back, back);
   } catch (e) { console.warn(e); } }, 1500);   // 셰이더 미리 컴파일 (처음 보는 것 때문에 멈칫하지 않게)
   resetRun();
   G.charId = charId;
@@ -1113,6 +1131,7 @@ function step(dt) {
   }
   // 점프
   if (alive && pr('Space') && player.onGround && player.dodgeT < 0) { player.vy = 7.6; player.onGround = false; G.st = Math.max(0, G.st - 4); }
+  else if (alive && G.flags.wings && !player.airJ && !player.onGround && !G.voyage && pr('Space')) { player.airJ = true; player.vy = 8.6; sfx.wisp?.(); fx.burst(P.x, P.y + 0.3, P.z, 12, 'spark'); }   // 빛의 날개: 2단 점프
   const target = want.multiplyScalar(sp);
   if (player.dodgeT >= 0) {
     player.dodgeT += dt; target.copy(G.dodgeDir).multiplyScalar(11 * (1 - player.dodgeT / 0.42 * 0.5));
@@ -1129,7 +1148,7 @@ function step(dt) {
   if (G.voyage) Sea.clamp(P);
   const ground = G.voyage ? Sea.deckY() : builds.groundAt(P.x, P.z, P.y);
   player.vy -= 24 * dt; P.y += player.vy * dt;
-  if (P.y <= ground) { if (!player.onGround && player.vy < -14) { const fd = Math.round((-player.vy - 14) * 4); if (fd > 0) G.hurtPlayer(fd, null, 0); } P.y = ground; player.vy = 0; player.onGround = true; }
+  if (P.y <= ground) { player.airJ = false; if (!player.onGround && player.vy < -14 && !G.under) { const fd = Math.round((-player.vy - 14) * 4); if (fd > 0) G.hurtPlayer(fd, null, 0); } P.y = ground; player.vy = 0; player.onGround = true; }
   else if (player.onGround && P.y - ground < 0.45 && player.vy <= 0) { P.y = ground; player.vy = 0; }
   else player.onGround = false;
   player.moveAmt = lerp(player.moveAmt, Math.min(1, Math.hypot(player.vel.x, player.vel.z) / C.speed), dt * 10);
@@ -2080,8 +2099,20 @@ G.Sea = Sea; G.buildCanoe = () => buildCanoe(); G.startEnding = () => startEndin
 G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos), setChar: (id) => { if (G.charId === id) return; const ps = player.pos.clone(); scene.remove(player.root); player = new Player(scene, G.models, id); G.player = player; G.charId = id; player.groundFn = (x, z, y) => builds.groundAt(x, z, y); player.pos.copy(ps); }, renderer: () => renderer, camera: () => camera, scene: () => scene, refresh: () => { interactTarget = findInteract(); return interactTarget; }, place: dbgPlace, nearStations, step, craft, interact, startFinale, toggleBuild, eat, spawn, setCam: (y, p) => { camYaw = y; camPitch = p; }, keys, mouse, pressed, builds: () => builds, writeSave, buildBeacon, victory };
 
 // ---------- 시작
+function bootError(e) {
+  console.error(e); const l = $('load'); l.classList.remove('hide'); const b = l.querySelector('.box');
+  b.innerHTML = `<h1 class="disp">원시의 경계</h1><p>게임을 여는 중에 문제가 생겼다.</p><p style="font-size:12px;opacity:.7;max-width:420px;margin:8px auto;word-break:break-all">${String(e && e.message || e).replace(/</g, '&lt;').slice(0, 220)}</p><button class="btn pri" id="reBoot">다시 불러오기</button>`; $('reBoot').onclick = () => location.reload();
+}
+// 그래픽 장치가 끊기면(드라이버 재시작 등) 하얗거나 검은 화면에 갇히지 않고 안내한다
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); try { if (G.state === 'play') writeSave(); } catch (_) { } bootError(new Error('그래픽 장치 연결이 끊겼다. 다시 불러오면 이어서 할 수 있다.')); });
+// 자가 점검: 화면이 통째로 하얗게 나오면 후처리를 끄고 단순한 그리기로 돌아간다
+function selfCheck() {
+  try { if (!post || quality.noPost) return; renderFrame(); const c = document.createElement('canvas'); c.width = 32; c.height = 18; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(renderer.domElement, 0, 0, 32, 18); const d = x.getImageData(0, 0, 32, 18).data; let w = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) w++;
+    if (w > 32 * 18 * 0.85) { console.warn('하얀 화면 감지 — 후처리를 끈다'); quality.noPost = true; } } catch (e) { }
+}
 (async () => {
   const fade = document.createElement('div'); fade.id = 'fade'; document.body.appendChild(fade);
+  try {
   await Promise.all([loadModels(), loadTextures()]);   // 모델과 질감을 동시에 받는다
   $('lmsg').textContent = '섬을 만드는 중…';
   await new Promise(r => setTimeout(r, 30));
@@ -2090,8 +2121,10 @@ G.dbg = { demTarget: () => demolishTarget(builds.aimHit(camera, 20), player.pos)
   G.state = 'title';
   buildTitle();
   if (Cloud.loggedIn()) Cloud.sync().then(ch => { if (G.state === 'title') buildTitle(); });
-  // 셰이더 미리 컴파일
-  renderer.compile(scene, camera);
+  // 셰이더 미리 준비 (끝날 때까지 로딩 화면을 유지하되, 오래 걸리면 그냥 시작한다)
+  $('lmsg').textContent = '빛과 그림자를 준비하는 중…'; await new Promise(r => setTimeout(r, 30));
+  await Promise.race([Promise.all([precompile(scene), renderer.compileAsync(world.skyBakeScene, world.skyBakeCam)]).catch(e => console.warn(e)), new Promise(r => setTimeout(r, 20000))]);
   $('load').classList.add('hide'); $('title').classList.remove('hide');
-  requestAnimationFrame(frame);
+  requestAnimationFrame(frame); setTimeout(selfCheck, 1500);
+  } catch (e) { bootError(e); }
 })();
